@@ -13,6 +13,9 @@ const DESKTOP=matchMedia('(min-width:860px),(min-width:640px) and (orientation:l
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 const mk=()=>document.createElement('canvas');
 const WORK_MAX=1600,FULL_MAX=3072;
+/* Long jobs: `const tick=sliceTimer(); ... await tick();` inside a loop. It only pauses (so the browser can paint and react) once ~16 ms of work have passed. */
+const nap=()=>new Promise(r=>setTimeout(r,0));
+function sliceTimer(ms=16){let t=performance.now();return async()=>{if(performance.now()-t>ms){await nap();t=performance.now();}};}
 
 /* ---------- icons ---------- */
 const IC={
@@ -122,9 +125,9 @@ const PAT={
  braid:{name:'Braid',n:10,min:3,max:24,d:.6,cl:'Weaves',dl:'Wave height',acc:1,fn(k){const{ctx,c,R,w,ri,rm,n,d,col,acc}=k;
    annulus(ctx,c,()=>R,ri,acc);const A=w*(.14+.2*d),sw=w*.3,g=grad(ctx,c,R,col);
    const f1=t=>rm+A*Math.sin(n*t),f2=t=>rm-A*Math.sin(n*t);
-   const draw=(fn,t0,t1)=>{polarSeg(ctx,c,fn,t0,t1,t1-t0>6?900:60);ctx.lineCap='butt';ctx.lineWidth=sw*1.35;ctx.strokeStyle='rgba(0,0,0,.65)';ctx.stroke();ctx.lineWidth=sw;ctx.strokeStyle=g;ctx.stroke();};
-   draw(f1,0,TAU);draw(f2,0,TAU);
-   for(let j=0;j<n;j++){const t0=(-Math.PI/2+j*TAU)/n,t1=(Math.PI/2+j*TAU)/n;draw(f1,t0,t1);}
+   const drawSeg=(fn,t0,t1)=>{polarSeg(ctx,c,fn,t0,t1,t1-t0>6?900:60);ctx.lineCap='butt';ctx.lineWidth=sw*1.35;ctx.strokeStyle='rgba(0,0,0,.65)';ctx.stroke();ctx.lineWidth=sw;ctx.strokeStyle=g;ctx.stroke();};
+   drawSeg(f1,0,TAU);drawSeg(f2,0,TAU);
+   for(let j=0;j<n;j++){const t0=(-Math.PI/2+j*TAU)/n,t1=(Math.PI/2+j*TAU)/n;drawSeg(f1,t0,t1);}
    edges(k);}},
  moire:{name:'Moiré',n:9,min:2,max:30,d:.5,cl:'Waves',dl:'Wave height',xl:'Line width',xd:.06,xmin:2,xmax:16,acc:1,fn(k){const{ctx,c,R,w,ri,rm,n,d,col,acc,lw}=k;annulus(ctx,c,()=>R,ri,acc);
    const A=w*(.06+.2*d),lane=w*.2,tw=Math.max(1.2,w*lw);ctx.save();clipBand(ctx,c,R,ri);
@@ -217,12 +220,12 @@ function scratchPost(x,N,seed){let s=(seed*9301+49297)>>>0;const r=()=>{s=(Math.
 const TEXPOST={scratched:scratchPost};
 function texRequest(type,seed){const key=type+':'+seed;if(texCache.has(key))return texCache.get(key);
   if(texJobs.has(key))return null;
-  const N=512,cv=mk();cv.width=cv.height=N;const x=cv.getContext('2d'),id=x.createImageData(N,N);let py=0;
+  const N=512,noiseCv=mk();noiseCv.width=noiseCv.height=N;const x=noiseCv.getContext('2d'),id=x.createImageData(N,N);let py=0;
   texJobs.set(key,1);busy(1,'Generating texture…');
   const step=()=>{const t0=performance.now();while(py<N&&performance.now()-t0<9)texRow(type,seed,py++,id.data,N);
     if(py<N){setTimeout(step,0);return;}
     x.putImageData(id,0,0);if(TEXPOST[type])TEXPOST[type](x,N,seed);
-    texCache.set(key,cv);texJobs.delete(key);if(texCache.size>10)texCache.delete(texCache.keys().next().value);
+    texCache.set(key,noiseCv);texJobs.delete(key);if(texCache.size>10)texCache.delete(texCache.keys().next().value);
     ringVer++;busy(-1);draw();thumbsSoon(true);};
   setTimeout(step,0);return null;}
 /* The ring is expensive to draw but only changes when a ring setting, the size or the margin changes,
@@ -265,7 +268,7 @@ function drawRing(ctx,c,R,p){
     if(en)drawBolts(l,c,R,ri,p);
     else{const cell=2*R/p.texDens,E=R*1.45,i0=Math.floor((c-E-(c-R))/cell),i1=Math.ceil((c+E-(c-R))/cell);
       l.save();l.translate(c,c);l.rotate(p.texRot||0);l.translate(-c,-c);
-      for(let i=i0;i<i1;i++)for(let j=i0;j<i1;j++){const fx=((i%2)+2)%2,fy=((j%2)+2)%2;l.save();l.translate(c-R+(i+fx)*cell,c-R+(j+fy)*cell);l.scale(fx?-1:1,fy?-1:1);l.drawImage(TX,0,0,cell,cell);l.restore();}
+      for(let i=i0;i<i1;i++)for(let j=i0;j<i1;j++){const fracX=((i%2)+2)%2,fy=((j%2)+2)%2;l.save();l.translate(c-R+(i+fracX)*cell,c-R+(j+fy)*cell);l.scale(fracX?-1:1,fy?-1:1);l.drawImage(TX,0,0,cell,cell);l.restore();}
       l.restore();}
     l.globalCompositeOperation='destination-in';l.drawImage(O,0,0);l.globalCompositeOperation='destination-out';l.beginPath();l.arc(c,c,ri,0,TAU);l.fill();l.globalCompositeOperation='source-over';
     if(en){/* energy keeps your colour, even black: a contrasting halo (white for dark bolts, black for light ones) is drawn around it, and the ring colour is untouched */
@@ -284,22 +287,25 @@ function drawRing(ctx,c,R,p){
 
 /* ===== 04-state.js ===== */
 /* ---------- state ---------- */
+const SLI={},syncers=[];   /* slider handles and refresh callbacks; filled by 11-ui-controls and later files, declared here so any file can read them */
 const METALS=[['Gold','#d9a521'],['Silver','#b5bcc6'],['Bronze','#b8733a'],['Copper','#b4693c'],['Brass','#b5923a'],['Steel','#8a9199'],
   ['Iron','#5a6068'],['Ruby','#b3202e'],['Sapphire','#2457b8'],['Emerald','#1e8a4c'],['Amethyst','#7b3fb0'],['Ice','#8fd3f0'],
   ['Bone','#d9cdb0'],['Wood','#7a5230'],['Onyx','#2b2d33'],['Granite','#7d7f84'],['Slate','#4a5560'],['Sandstone','#b89d78']];
 const GRADS=[['Enemy','#ff8a1f','#7a0c10',45],['Ally','#3ddc84','#0b4f3a',45],['Arcane','#b36cff','#1a2a8c',45],['Lava','#ffd23f','#b3111a',90],['Toxic','#d4ff3d','#1b5e20',45],['Frost','#e6f8ff','#2a6fb0',90]];
 const RING_KEYS=['formula','color','accent','width','count','depth','tex','texAmt','texDens','seed','eCol','gradOn','g1','g2','gAng','gMid','colorKey','lAng','lInt','texRot','lineW','eAmt','eLen'];
 const SETTINGS=['hideOn','hideA','hideW','hideD','ix','iy','zoom','rot','flip','bgOn','bg','autoFit','pad','popOn','feather','shadow','bri','con','sat','defr','bgC','bgAuto',...RING_KEYS];
+/* the one place the ring's starting values live: st starts from it, and Looks, Reset and project loading use it too */
+const RING_DEFAULT={formula:'ridge',color:'#d9a521',accent:'#2b2d33',width:.11,count:1,depth:.75,tex:'none',texAmt:.6,texDens:3,seed:1,eCol:'#5ec8ff',gradOn:false,g1:'#ff8a1f',g2:'#7a0c10',gAng:Math.PI/4,gMid:.5,colorKey:'Gold',lAng:2.356194,lInt:1,texRot:0,lineW:.1,eAmt:5,eLen:1};
+/* how the first picture is framed (loadCanvas resets the view, so loadSample applies it again) */
+const START_VIEW={zoom:1.3,iy:.05};
 const st={maskVer:0,partial:0,src:null,full:null,sw:0,sh:0,sdata:null,mask:null,bx:null,by:null,embed:null,
   popCv:mk(),softCv:mk(),selCv:mk(),softDirty:true,popDirty:true,selDirty:true,selCount:0,painting:false,
-  ix:0,iy:.05,zoom:1.3,rot:0,flip:1,bgOn:true,bg:'#2b2f3a',
+  ix:0,...START_VIEW,rot:0,flip:1,bgOn:true,bg:'#2b2f3a',
   autoFit:true,pad:.08,padCur:.08,padT:.08,fitDirty:true,lockPad:false,snapPad:true,
-  formula:'ridge',color:'#d9a521',accent:'#2b2f3a',width:.11,count:1,depth:.75,tex:'none',texAmt:.6,texDens:3,seed:1,eCol:'#5ec8ff',
-  gradOn:false,g1:'#ff8a1f',g2:'#7a0c10',gAng:Math.PI/4,gMid:.5,colorKey:'Gold',lAng:2.356194,lInt:1,texRot:0,lineW:.1,eAmt:5,eLen:1,vz:1,vx:0,vy:0,
+  ...RING_DEFAULT,vz:1,vx:0,vy:0,
   hideOn:false,hideA:90,hideW:120,hideD:0,popOn:true,feather:.5,shadow:0,showSel:true,showFrame:true,iso:false,prev:false,kc:null,embedOn:true,
   bri:0,con:0,sat:0,defr:0,bgC:'#808080',bgAuto:true,eReach:4,eTol:14,eSoft:70,eShift:0,speck:30,gap:0,autoSens:50,autoShrink:0,bsoft:0,strand:false,maskView:false,
   tool:'select',mode:'add',alt:false,space:false,tol:30,contig:true,brush:10,exportSize:512,exportWhat:'token',exportFmt:'webp',pal:[],hover:null};
-const RING_DEFAULT={formula:'ridge',color:'#d9a521',accent:'#2b2d33',width:.11,count:1,depth:.75,tex:'none',texAmt:.6,texDens:3,seed:1,eCol:'#5ec8ff',gradOn:false,g1:'#ff8a1f',g2:'#7a0c10',gAng:Math.PI/4,gMid:.5,colorKey:'Gold',lAng:2.356194,lInt:1,texRot:0,lineW:.1,eAmt:5,eLen:1};
 
 /* ---------- busy pill, toast, zoom hud ---------- */
 let busyN=0;
@@ -348,7 +354,7 @@ function maskChanged(){const m=st.mask,d=st.sdata,w=st.sw,h=st.sh,xs=[],ys=[];le
   st.softDirty=st.popDirty=st.selDirty=st.fitDirty=true;selStat();}
 function selStat(){const p=st.selCount/(st.sw*st.sh)*100;
   $('#selStat').textContent=st.selCount?'Selected: '+(p<1?'under 1':Math.round(p))+'% of the picture':'Nothing selected yet';}
-function sizeTo(cv,w,h){if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}return cv.getContext('2d');}
+function sizeTo(target,w,h){if(target.width!==w||target.height!==h){target.width=w;target.height=h;}return target.getContext('2d');}
 /* feather inward only. Hard-edged areas fade at their outline over at most r px, but never more than about 60% of the local
    half-thickness, so thin parts (an ear, a strand) stay solid in the middle and only their outermost pixel or two fade.
    Already soft (hair) pixels and their neighbours are left alone. Image borders are not edges. */
@@ -404,12 +410,12 @@ function wandSel(u,v){
   return sel;}
 function wandRun(){if(!wand)return;const sel=wandSel(wand.u,wand.v);if(!sel)return;const m=wand.base.slice(),add=wand.mode==='add';let ch=0;
   for(let i=0;i<m.length;i++)if(sel[i]&&(add?m[i]<255:m[i]>0)){m[i]=add?255:0;ch++;}
-  st.mask=m;maskChanged();const pct=ch/(st.sw*st.sh)*100,f=pct<.1?'under 0.1':pct<10?pct.toFixed(1):Math.round(pct);
+  st.mask=m;maskChanged();const selPct=ch/(st.sw*st.sh)*100,f=selPct<.1?'under 0.1':selPct<10?selPct.toFixed(1):Math.round(selPct);
   hud(ch?(add?'Added ':'Removed ')+f+'% of the picture · sensitivity '+st.tol:'Nothing new here. Raise the sensitivity or click elsewhere.',4000);draw();}
 function wandRetune(){if(!wand||wandRaf)return;wandRaf=requestAnimationFrame(()=>{wandRaf=0;wandRun();});}
-function wandCommit(){if(wand&&H.i===wand.hi){H.a[H.i]=snap();updHist();}else commit();}
+function wandCommit(){if(wand&&HIST.i===wand.hi){HIST.a[HIST.i]=snap();updHist();}else commit();}
 function wandDone(){if(!wand)return;cancelAnimationFrame(wandRaf);wandRaf=0;wandRun();wandCommit();}
-function wandStart(u,v,mode){const B=bounds();if(u<B.x0||v<B.y0||u>=B.x1||v>=B.y1)return;wand={u,v,mode,base:st.mask,hi:-1};wandRun();commit(true);wand.hi=H.i;}
+function wandStart(u,v,mode){const B=bounds();if(u<B.x0||v<B.y0||u>=B.x1||v>=B.y1)return;wand={u,v,mode,base:st.mask,hi:-1};wandRun();commit(true);wand.hi=HIST.i;}
 function morph(grow,n){const w=st.sw,h=st.sh;let m=st.mask;for(let it=0;it<(n||1);it++){const o=new Uint8Array(m.length);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;
     const l=x>0?m[i-1]:grow?0:255,r=x<w-1?m[i+1]:grow?0:255,u=y>0?m[i-w]:grow?0:255,dn=y<h-1?m[i+w]:grow?0:255;
@@ -439,7 +445,9 @@ function subjectFromBg(bg,w,h,keepFrac,minAbs){const W=st.sw,H=st.sh,N=w*h,stack
    Every pixel gets an opacity from how far its colour is from the (locally estimated) background, so strands, glows and gaps
    between curls resolve per pixel. Enclosed whites inside thick shapes (eyes) are kept, specks of paper dirt are dropped.
    Returns an opacity mask (0-255) and the background colour, or null when the background is not plain. */
-function autoUniform(){
+/* Written as a generator so the work can be paused between its phases (each `yield;` is a safe pause point): autoUniform() runs it straight through,
+   autoUniformAsync() lets the browser paint and handle clicks between phases. */
+function* autoUniformSteps(){
   const W=st.sw,H=st.sh,k=Math.min(1,1200/Math.max(W,H)),w=Math.max(8,Math.round(W*k)),h=Math.max(8,Math.round(H*k)),N=w*h;
   const sc=mk();sc.width=w;sc.height=h;const sx=sc.getContext('2d',{willReadFrequently:true});sx.imageSmoothingQuality='high';sx.drawImage(st.src,0,0,w,h);
   const d=sx.getImageData(0,0,w,h).data;let tr=0;for(let i=0;i<N;i++)if(d[i*4+3]<16)tr++;if(tr>N*.03)return null;
@@ -459,7 +467,7 @@ function autoUniform(){
     for(let cy=0;cy<ch;cy++)for(let cx=0;cx<cw;cx++){let a=0,b=0,c2=0,n=0;
       for(let yy=Math.max(0,cy-R);yy<=Math.min(ch-1,cy+R);yy++)for(let xx=Math.max(0,cx-R);xx<=Math.min(cw-1,cx+R);xx++){const q=yy*cw+xx;a+=sum[q*3];b+=sum[q*3+1];c2+=sum[q*3+2];n+=cnt[q];}
       const o=(cy*cw+cx)*3;if(n>20){nf[o]=a/n;nf[o+1]=b/n;nf[o+2]=c2/n;}else{nf[o]=fld[o];nf[o+1]=fld[o+1];nf[o+2]=fld[o+2];}}
-    fld.set(nf);}
+    fld.set(nf);yield;}
   const dt=(on)=>{const D=new Float32Array(N);for(let i=0;i<N;i++)D[i]=on[i]?0:1e9;
       for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;let v=D[i];if(!v)continue;if(x>0)v=Math.min(v,D[i-1]+1);if(y>0){v=Math.min(v,D[i-w]+1);if(x>0)v=Math.min(v,D[i-w-1]+1.414);if(x<w-1)v=Math.min(v,D[i-w+1]+1.414);}D[i]=v;}
       for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){const i=y*w+x;let v=D[i];if(!v)continue;if(x<w-1)v=Math.min(v,D[i+1]+1);if(y<h-1){v=Math.min(v,D[i+w]+1);if(x<w-1)v=Math.min(v,D[i+w+1]+1.414);if(x>0)v=Math.min(v,D[i+w-1]+1.414);}D[i]=v;}
@@ -471,6 +479,7 @@ function autoUniform(){
     /* smallest opacity for which the unmixed foreground is still a valid colour */
     const lo=(c,b)=>c>=b?(c-b)/(255.01-b):(b-c)/(b+.01),amin=Math.max(lo(C0,B0),lo(C1,B1),lo(C2,B2));
     al[i]=dd<TOL?0:Math.max(key,amin*.9);}
+  yield;
   /* wide, faint areas (veils, glows) carry paper grain as flicker: smooth them, but never thin strands */
   {const low=new Uint8Array(N),t1=new Uint8Array(N),t2=new Uint8Array(N),SR=2;
    for(let i=0;i<N;i++)low[i]=al[i]>.04&&al[i]<.7?1:0;
@@ -481,12 +490,14 @@ function autoUniform(){
    const sm=new Float32Array(al);
    for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const i=y*w+x;if(!t2[i])continue;let s2=0;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)s2+=al[i+dy*w+dx];sm[i]=s2/25;}
    al.set(sm);}
+  yield;
   /* drop isolated specks (paper dirt) */
   const lab=new Uint8Array(N),stack=new Int32Array(N),minS=Math.max(14,Math.round(N*.00003));
   for(let s0=0;s0<N;s0++){if(lab[s0]||al[s0]<.1)continue;let sp=0;const list=[];stack[sp++]=s0;lab[s0]=1;
     while(sp){const i=stack[--sp],x=i%w,y=(i/w)|0;list.push(i);
       for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=w||yy>=h)continue;const q=yy*w+xx;if(!lab[q]&&al[q]>=.1){lab[q]=1;stack[sp++]=q;}}}
     if(list.length<minS)for(const i of list)al[i]=0;}
+  yield;
   /* isolated weak patches (paper stains, wood highlights) never touch solid subject: drop them */
   {const ll=new Uint8Array(N),stk=new Int32Array(N);let comps=[];
    for(let s0=0;s0<N;s0++){if(ll[s0]||al[s0]<.1)continue;let sp=0,solid=0;const list=[];stk[sp++]=s0;ll[s0]=1;
@@ -495,6 +506,7 @@ function autoUniform(){
      comps.push({list,solid});}
    let big=0;for(const c of comps)if(c.solid>big)big=c.solid;
    for(const c of comps)if(c.solid<Math.max(12,big*.02))for(const i of c.list)al[i]=0;}
+  yield;
   /* dark backdrops: parts of the subject (shadows, black hair) are as dark as the background, so colour alone cannot tell them apart.
      Use the shape instead: close the solid core into one silhouette and fill it. Strands outside it keep their per-pixel opacity. */
   if(darkBg){
@@ -510,6 +522,7 @@ function autoUniform(){
     const ins=new Uint8Array(N);for(let i=0;i<N;i++){ins[i]=out2[i]?0:1;}
     const d3=dt(ins),RS=Math.round(RC*.6);
     for(let i=0;i<N;i++){if(ins[i])al[i]=1;else if(d3[i]>RS)al[i]=0;}}
+  yield;
   /* solid interior: pale skin and silver highlights are close to the paper colour, but far from the open background they are subject.
      Opacity is only resolved near background that connects to the picture border. */
   {const open=new Uint8Array(N),st2=new Int32Array(N);let sp=0;
@@ -530,6 +543,7 @@ function autoUniform(){
        for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=w||yy>=h)continue;const q=yy*w+xx;
          if(open[q])so++;else if(al[q]>=.95)sd++;else if(!lab[q]&&al[q]>=.05){lab[q]=1;st2[sp2++]=q;}}}
      if((so===0||list.length>=big2)&&sd>=so*2.5)for(const i of list)al[i]=1;}}
+  yield;
   /* enclosed light areas surrounded by thick shapes (eye whites, teeth) belong to the subject; gaps between thin strands do not */
   const fgb=new Uint8Array(N),er=new Uint8Array(N),thick=new Uint8Array(N),TR=3;
   for(let i=0;i<N;i++)fgb[i]=al[i]>=.6?1:0;
@@ -550,16 +564,20 @@ function autoUniform(){
       for(const i of list){const x=i%w-x0,y=((i/w)|0)-y0;if(x<rmin[y])rmin[y]=x;if(x>rmax[y])rmax[y]=x;if(y<cmin[x])cmin[x]=y;if(y>cmax[x])cmax[x]=y;}
       let fa=0;for(let y=0;y<bh;y++)for(let x=0;x<bw;x++)if(x>=rmin[y]&&x<=rmax[y]&&y>=cmin[x]&&y<=cmax[x])fa++;
       if(fa/(bw*bh)>=.5&&list.length/fa>=.4){for(let y=0;y<bh;y++)for(let x=0;x<bw;x++)if(x>=rmin[y]&&x<=rmax[y]&&y>=cmin[x]&&y<=cmax[x]&&al[(y+y0)*w+x+x0]<.5)al[(y+y0)*w+x+x0]=1;}}}
+  yield;
   /* shrink or grow the edge by whole picture pixels, like shrinking a wand selection */
   if(st.autoShrink){const n=Math.abs(st.autoShrink)*k,sub=new Uint8Array(N);
     if(st.autoShrink>0){for(let i=0;i<N;i++)sub[i]=al[i]<.5?1:0;const dd=dt(sub);for(let i=0;i<N;i++)if(al[i]>0&&dd[i]<n)al[i]*=Math.max(0,(dd[i]-.5)/n);}
     else{for(let i=0;i<N;i++)sub[i]=al[i]>=.5?1:0;const dd=dt(sub);for(let i=0;i<N;i++)if(dd[i]>0&&dd[i]<=n)al[i]=Math.max(al[i],1-(dd[i]-.5)/n);}}
+  yield;
   let tot=0;for(let i=0;i<N;i++)if(al[i]>=.5)tot++;if(tot<N*.01||tot>N*.93)return null;
   const big=mk();big.width=W;big.height=H;let mask=new Uint8Array(W*H);
   if(k<1){const sc2=mk();sc2.width=w;sc2.height=h;const x2=sc2.getContext('2d'),id=x2.createImageData(w,h);for(let i=0;i<N;i++)id.data[i*4+3]=Math.round(al[i]*255);x2.putImageData(id,0,0);
     const bx=big.getContext('2d',{willReadFrequently:true});bx.imageSmoothingEnabled=true;bx.imageSmoothingQuality='high';bx.drawImage(sc2,0,0,W,H);const bd=bx.getImageData(0,0,W,H).data;for(let i=0;i<mask.length;i++)mask[i]=bd[i*4+3]<10?0:bd[i*4+3];}
   else for(let i=0;i<N;i++){const v=Math.round(al[i]*255);mask[i]=v<10?0:v;}
   return{mask,bg:rgbToHex(g)};}
+function autoUniform(){const g=autoUniformSteps();let r=g.next();while(!r.done)r=g.next();return r.value;}
+async function autoUniformAsync(){const g=autoUniformSteps();let r=g.next();while(!r.done){await nap();r=g.next();}return r.value;}
 function autoSubject(){
   const W=st.sw,H=st.sh,k=Math.min(1,360/Math.max(W,H)),w=Math.max(8,Math.round(W*k)),h=Math.max(8,Math.round(H*k)),N=w*h;
   const sc=mk();sc.width=w;sc.height=h;const sx=sc.getContext('2d',{willReadFrequently:true});sx.imageSmoothingQuality='high';sx.drawImage(st.src,0,0,w,h);
@@ -581,15 +599,20 @@ function autoSubject(){
   return subjectFromBg(bg,w,h,.12,0);}
 /* Auto sensitivity and Shrink/grow sliders: run Auto again with the new values (this replaces the current selection) */
 let autoHi=-1;
-function autoLive(){if(!st.src)return;let soft=null;try{soft=autoUniform();}catch(e){}
+let autoTok=0,autoFlight=0;   /* autoTok: only the newest run may apply its result; autoFlight: runs still in progress */
+function autoLive(){if(!st.src)return;autoTok++;let soft=null;try{soft=autoUniform();}catch(e){}autoApply(soft);}
+/* same result, but paused between phases so the page stays responsive while you drag a slider */
+async function autoLiveAsync(){if(!st.src)return;const t=++autoTok,src=st.src;autoFlight++;let soft=null;try{soft=await autoUniformAsync();}catch(e){}finally{autoFlight--;}
+  if(t!==autoTok||st.src!==src)return;autoApply(soft);}
+function autoApply(soft){
   if(!soft){toast('These sliders work when the picture has a fairly plain background.');return;}
   const m=soft.mask;if(!autoFixOn())for(let i=0;i<m.length;i++)m[i]=m[i]>=128?255:0;
   st.mask=m;if(autoFixOn()){st.bgC=soft.bg;st.bgAuto=true;st.defr=1;}eSess=null;maskChanged();st.popDirty=true;syncUI();draw();}
 /* always the full-quality result, so what you see is what you get: it runs shortly after you stop moving the slider, with a progress indicator */
 let autoTimer=0;
-function autoRetune(){clearTimeout(autoTimer);autoTimer=setTimeout(()=>{autoTimer=0;busy(1,'Updating…');setTimeout(()=>{try{autoLive();}finally{busy(-1);}},20);},260);}
-function autoCommit(){if(autoTimer){clearTimeout(autoTimer);autoTimer=0;busy(1,'Updating…');try{autoLive();}finally{busy(-1);}}
-  if(H.i===autoHi){H.a[H.i]=snap();updHist();}else{commit();autoHi=H.i;}}
+function autoRetune(){clearTimeout(autoTimer);autoTimer=setTimeout(()=>{autoTimer=0;busy(1,'Updating…');setTimeout(async()=>{try{await autoLiveAsync();}finally{busy(-1);}},20);},260);}
+function autoCommit(){const pending=autoTimer||autoFlight;if(autoTimer){clearTimeout(autoTimer);autoTimer=0;}if(pending){busy(1,'Updating…');try{autoLive();}finally{busy(-1);}}
+  if(HIST.i===autoHi){HIST.a[HIST.i]=snap();updHist();}else{commit();autoHi=HIST.i;}}
 
 
 /* ===== 05a-bounds.js ===== */
@@ -671,8 +694,8 @@ function cleanMask(base,B,minArea,holes){const w=st.sw,out=base.slice(),W=B.x1-B
   const G=i=>((((i/W)|0)+B.y0)*w+(i%W)+B.x0);
   const on=i=>base[G(i)]>0;
   for(let i=0;i<W*Hh;i++){if(lab[i]||!on(i))continue;const r=flood(i,on,true);if(r.n<minArea){specks++;for(const j of r.list)out[G(j)]=0;}}
-  if(holes){lab.fill(0);const off=i=>base[G(i)]<128;
-    for(let i=0;i<W*Hh;i++){if(lab[i]||!off(i))continue;const r=flood(i,off,true);if(!r.edge&&r.n<minArea){filled++;for(const j of r.list)out[G(j)]=255;}}}
+  if(holes){lab.fill(0);const isOff=i=>base[G(i)]<128;
+    for(let i=0;i<W*Hh;i++){if(lab[i]||!isOff(i))continue;const r=flood(i,isOff,true);if(!r.edge&&r.n<minArea){filled++;for(const j of r.list)out[G(j)]=255;}}}
   return{mask:out,specks,filled};}
 /* close small gaps: selected pixels that look like the background and form thin pockets (curls, hair loops) are removed.
    width is the widest gap to close, in picture pixels; wider pockets are left for the Remove brush */
@@ -715,7 +738,7 @@ function edgeLive(steps){if(!st.src)return;
   applyEdge(r);eSess.out=st.mask;return r;}
 function applyEdge(r){if(r.matte){if(st.bgAuto)st.bgC=rgbToHex(r.bg);if(eSess&&!eSess.defrOn){eSess.defrOn=true;st.defr=1;}}st.mask=r.mask;maskChanged();st.popDirty=true;syncUI();draw();}
 function edgeRetune(kind){if(eRaf)return;eRaf=requestAnimationFrame(()=>{eRaf=0;edgeLive(kind==='shift'?{shift:true}:kind==='gap'?{gap:true}:{matte:true,clean:true,shift:true});});}
-function edgeCommit(){if(!eSess)return commit();if(H.i===eSess.hi){H.a[H.i]=snap();updHist();}else{commit();eSess.hi=H.i;}}
+function edgeCommit(){if(!eSess)return commit();if(HIST.i===eSess.hi){HIST.a[HIST.i]=snap();updHist();}else{commit();eSess.hi=HIST.i;}}
 /* one tap: matte + defringe + clean-up on the whole selection  */
 function fixEdges(quiet){if(!st.src||!st.selCount){if(!quiet)toast('Choose the pop-out first, then fix its edges.');return null;}
   eSess=null;const B=bounds(),reach=Math.max(st.eReach,quiet?Math.ceil(Math.max(st.sw,st.sh)/360)+2:0);
@@ -739,7 +762,7 @@ function dabSoft(u,v,r,sub){const w=st.sw,m=st.mask,d=st.sdata,B=bounds(),hard=1
     else{const keep=st.strand?Math.round(255*a):0,t=Math.round(cur-(cur-Math.min(cur,keep))*f);m[g]=t;}}
   const R={x0,y0,x1,y1};dirtyR=dirtyR?{x0:Math.min(dirtyR.x0,x0),y0:Math.min(dirtyR.y0,y0),x1:Math.max(dirtyR.x1,x1),y1:Math.max(dirtyR.y1,y1)}:R;}
 function flushDirty(){if(!dirtyR)return;const r=dirtyR,w=st.sw;dirtyR=null;const rw=r.x1-r.x0+1,rh=r.y1-r.y0+1;if(rw<1||rh<1)return;
-  for(const cv of[st.selCv,st.softCv]){const ctx=cv.getContext('2d'),id=ctx.createImageData(rw,rh),q=id.data;
+  for(const layerCv of[st.selCv,st.softCv]){const ctx=layerCv.getContext('2d'),id=ctx.createImageData(rw,rh),q=id.data;
     for(let y=0;y<rh;y++)for(let x=0;x<rw;x++){const j=(y*rw+x)*4;q[j]=q[j+1]=q[j+2]=255;q[j+3]=st.mask[(r.y0+y)*w+r.x0+x];}
     ctx.putImageData(id,r.x0,r.y0);}}
 
@@ -756,7 +779,7 @@ function adjustCanvas(src){const W=src.width,Hh=src.height,out=mk();out.width=W;
     const l=.299*r+.587*g+.114*b;r=l+(r-l)*sf;g=l+(g-l)*sf;b=l+(b-l)*sf;
     d[i]=r<0?0:r>255?255:r;d[i+1]=g<0?0:g>255?255:g;d[i+2]=b<0?0:b>255?255:b;}
   x.putImageData(id,0,0);return out;}
-function cached(slot,key,base,make){const c=adjCache[slot];if(c&&c.key===key&&c.base===base)return c.cv;const cv=make();adjCache[slot]={key,base,cv};return cv;}
+function cached(slot,key,base,make){const c=adjCache[slot];if(c&&c.key===key&&c.base===base)return c.cv;const outCv=make();adjCache[slot]={key,base,cv:outCv};return outCv;}
 /* the picture as drawn behind the ring */
 function picSrc(hi){const base=hi?st.full:st.src;if(adjNeutral())return base;
   return cached(hi?'picF':'picW',st.bri+','+st.con+','+st.sat,base,()=>adjustCanvas(base));}
@@ -771,11 +794,11 @@ function unmixCanvas(base){const W=base.width,Hh=base.height,out=mk();out.width=
     if(rs.length<3)return gbg;bgc[0]=median(rs);bgc[1]=median(gs);bgc[2]=median(bs);return bgc;},
     d0=Uint8ClampedArray.from(d);
   for(let y=0;y<Hh;y++){const fy=Math.max(0,Math.min(mh-1.001,(y+.5)*sy-.5)),y0=fy|0,ty=fy-y0;
-    for(let xx=0;xx<W;xx++){const fx=Math.max(0,Math.min(mw-1.001,(xx+.5)*sx-.5)),x0=fx|0,tx=fx-x0,i=y0*mw+x0,
+    for(let xx=0;xx<W;xx++){const fracX=Math.max(0,Math.min(mw-1.001,(xx+.5)*sx-.5)),x0=fracX|0,tx=fracX-x0,i=y0*mw+x0,
       a=m[i],b=m[i+1],c=m[i+mw],e=m[i+mw+1];
       if((a===0&&b===0&&c===0&&e===0)||(a===255&&b===255&&c===255&&e===255))continue;
       const al=((a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+e*tx)*ty)/255;if(al<.04||al>.985)continue;
-      const j=(y*W+xx)*4,t=clamp((al-.12)/.4,0,1),w8=k*t*t*(3-2*t),bg=local?localBg(fx,fy):gbg;
+      const j=(y*W+xx)*4,t=clamp((al-.12)/.4,0,1),w8=k*t*t*(3-2*t),bg=local?localBg(fracX,fy):gbg;
       for(let ch=0;ch<3;ch++){const C=d[j+ch],F=clamp((C-(1-al)*bg[ch])/al,0,255);d[j+ch]=C+(F-C)*w8;}}}
   x.putImageData(id,0,0);return out;}
 function popSrc(hi){let base=hi?st.full:st.src;
@@ -783,7 +806,7 @@ function popSrc(hi){let base=hi?st.full:st.src;
     if(adjNeutral())return base;return cached(hi?'unaF':'unaW',key+'|'+st.bri+','+st.con+','+st.sat,base,()=>adjustCanvas(base));}
   return picSrc(hi);}
 /* Match to ring: nudge brightness and saturation so the picture sits better against the ring */
-function lumSat(cv){const t=mk();t.width=t.height=48;const x=t.getContext('2d',{willReadFrequently:true});x.drawImage(cv,0,0,48,48);const d=x.getImageData(0,0,48,48).data;let l=0,s=0,n=0;
+function lumSat(srcCv){const t=mk();t.width=t.height=48;const x=t.getContext('2d',{willReadFrequently:true});x.drawImage(srcCv,0,0,48,48);const d=x.getImageData(0,0,48,48).data;let l=0,s=0,n=0;
   for(let i=0;i<d.length;i+=4){if(d[i+3]<200)continue;const r=d[i],g=d[i+1],b=d[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);l+=.299*r+.587*g+.114*b;s+=mx?(mx-mn)/mx:0;n++;}
   return n?{l:l/n,s:s/n}:{l:128,s:.3};}
 function matchToRing(){if(!st.src)return;const S=128,g=geom(S,effPad()),ring=lumSat(ringLayer(S,g.R,g.c)),pic=lumSat(st.src);
@@ -837,7 +860,7 @@ function sgSoft(b,w,h){const N=w*h,t=new Float32Array(N),o=new Float32Array(N);
   return o;}
 
 /* Idea 1: plain background (paper, studio): per-pixel difference from the estimated background, soft strands */
-function sgMatte(){let r=null;try{r=autoUniform();}catch(e){}if(!r)return null;r.mask.bg=r.bg;return r.mask;}
+async function sgMatte(){let r=null;try{r=await autoUniformAsync();}catch(e){}if(!r)return null;r.mask.bg=r.bg;return r.mask;}
 
 /* Idea 2: connected background: grow the background in from the picture border while neighbouring colours stay alike */
 function sgFlood(){let r=null;try{r=autoSubject();}catch(e){}return r;}
@@ -891,7 +914,7 @@ function sgEdges(I,opt={}){const{w,h,N,cx,cy,ri,R}=I,rad=opt.rad,sc=opt.colour?s
 
 /* "Pop-out only": keep the part of a whole-subject mask that can show around the ring, and let the lower body vanish behind the border.
    Everything below a line a little under the ring centre is dropped, except hair-like thin parts are kept by the caller's choice (not here). */
-function sgTop(m,I){const{W,H,k,cy,R}=I,lim=Math.round((cy+R*.3)/k),o=new Uint8Array(m.length);
+function sgTop(m,I,cut=.3){const{W,H,k,cy,R}=I,lim=Math.max(1,Math.round((cy+R*cut)/k)),o=new Uint8Array(m.length);
   for(let y=0;y<Math.min(H,lim);y++)o.set(m.subarray(y*W,y*W+W),y*W);
   /* a short soft fade instead of a hard cut */
   const f=Math.max(2,Math.round(R*.06/k));for(let y=Math.max(0,lim-f);y<lim;y++){const a=(lim-y)/f;for(let x=0;x<W;x++)o[y*W+x]=Math.round(o[y*W+x]*a);}
@@ -899,8 +922,7 @@ function sgTop(m,I){const{W,H,k,cy,R}=I,lim=Math.round((cy+R*.3)/k),o=new Uint8A
 
 /* How plausible is a candidate? No picture of the answer exists, so look at what a good pop-out looks like:
    it follows real outlines, covers the ring centre, never runs off the picture border, and takes only a small share of the ring band. */
-function sgFeatures(m,I){const{W,H,w,h,N,k,cx,cy,R,ri}=I,gr=sgGrad(I),b=new Uint8Array(N);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)b[y*w+x]=m[Math.min(H-1,Math.floor(y/k))*W+Math.min(W-1,Math.floor(x/k))]>=128?1:0;
+function sgFeatures(m,I,bits){const{w,h,N,cx,cy,R,ri}=I,gr=sgGrad(I),b=bits||sgBits(m,I);
   let area=0,cen=0,cenN=0,bor=0,borN=0,band=0,bandN=0,bs=0,bn=0,out=0;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,v=b[i],r=Math.hypot(x-cx,y-cy);area+=v;
     if(r<ri*.5){cenN++;cen+=v;}if(x<2||y<2||x>=w-2||y>=h-2){borN++;bor+=v;}
@@ -911,7 +933,8 @@ function sgPlausible(f,whole){let s=f.edge*3;
   if(f.centre<.85)s-=(.85-f.centre)*4;
   s-=f.border*6;
   if(f.area>.6)s-=(f.area-.6)*4;
-  if(!whole){s-=2.5*Math.max(0,f.out-.05);if(f.band>.4)s-=(f.band-.4)*3;if(f.band<.02)s-=(.02-f.band)*25;}
+  if(whole)s-=.4*Math.max(0,f.out-5);   /* a whole figure that spreads far beyond the ring is a mistake */
+  if(!whole){s-=1.2*Math.max(0,f.out-.05);if(f.band>.4)s-=(f.band-.4)*3;if(f.band<.02)s-=(.02-f.band)*25;}
   return s;}
 /* all methods, as {id,name,kind,mask}; "pop-out" candidates keep only what can show around the ring, "whole" ones select the whole figure */
 const SG_METHODS=[
@@ -921,22 +944,121 @@ const SG_METHODS=[
   {id:'edgesC',name:'Outlines and colours',whole:I=>sgEdges(I,{colour:1})},
   {id:'colour',name:'Colour match',whole:I=>sgColours(I)},
   {id:'flood',name:'Connected background',whole:()=>sgFlood()},
-  {id:'matte',name:'Plain background',whole:()=>sgMatte()}];
-function sgCandidates(){const I=sgInput(),out=[];
-  for(const M of SG_METHODS){let m=null;try{m=(M.whole||M.pop)(I);}catch(e){}if(!m)continue;
-    if(!m.bg&&window.SG_SNAP!==false){try{m=sgSnap(m);}catch(e){}}
+  {id:'matte',name:'Plain background',whole:()=>sgMatte()},
+  {id:'grow',name:'Grow from the centre',whole:I=>sgGrow(I,0)},
+  {id:'growW',name:'Grow wider',whole:I=>sgGrow(I,1)},
+  {id:'split',name:'Light and dark',whole:I=>sgSplit(I)},
+  {id:'unlike',name:'Unlike the border',whole:I=>sgUnlike(I)}];
+/* Async on purpose: each method is one block of work, so the browser gets a turn between them (and inside sgSnap) and the busy pill can animate. */
+async function sgCandidates(){const I=sgInput(),out=[],tick=sliceTimer();
+  for(const M of SG_METHODS){await nap();let m=null;try{m=await (M.whole||M.pop)(I);}catch(e){}if(!m)continue;
+    if(!m.bg){try{m=await sgSnap(m);}catch(e){}}
     if(M.whole){out.push({id:M.id,name:M.name,kind:'whole',mask:m});const t=sgTop(m,I);out.push({id:M.id+'-top',name:M.name,kind:'pop',mask:t});}
     else out.push({id:M.id,name:M.name,kind:'pop',mask:m});}
-  for(const c of out){c.feat=sgFeatures(c.mask,I);c.score=sgPlausible(c.feat,c.kind==='whole');}
+  for(const c of out){await tick();c.bits=sgBits(c.mask,I);c.feat=sgFeatures(c.mask,I,c.bits);c.score=sgPlausible(c.feat,c.kind==='whole');}
   return{I,cands:out};}
-/* two of each kind, best first, never two that are nearly the same mask */
-function sgPick(cands,n=4){const same=(a,b)=>{let i=0,u=0;const A=a.mask,B=b.mask;for(let x=0;x<A.length;x+=7){const p=A[x]>=128,q=B[x]>=128;if(p||q)u++;if(p&&q)i++;}return u?i/u:1;};
-  const pick=[],tryAdd=c=>{if(c&&pick.length<n&&!pick.includes(c)&&pick.every(p=>same(p,c)<.92))pick.push(c);};
-  const pop=cands.filter(c=>c.kind==='pop').sort((a,b)=>b.score-a.score),whole=cands.filter(c=>c.kind==='whole'&&c.score>0).sort((a,b)=>b.score-a.score);
-  const best=pop[0];if(best)tryAdd(best);
-  for(let i=0;i<2;i++){tryAdd(whole[i]);}
-  for(const c of pop)tryAdd(c);for(const c of whole)tryAdd(c);
+
+/* ===== 05d2-suggest-more.js ===== */
+/* ---------- Auto, part 2: more ideas, and a chooser that always returns four different options ----------
+   The ideas in 05d-suggest.js and here run in the background and give a pool of masks. sgPick takes the best ones that really differ
+   from each other. If fewer than four differ, sgFill makes new variants of the best ones (tighter, looser, higher or lower cut, smoother),
+   and as a last resort adds plain round shapes around the ring, so there are always four. */
+
+/* mean colour and spread of the pixels under the ring centre (the subject seed) */
+function sgSeed(I){const{w,h,d,cx,cy,ri}=I,r0=Math.max(2,ri*.3),s=[0,0,0],q=[0,0,0];let n=0;
+  for(let y=Math.max(0,Math.floor(cy-r0));y<=Math.min(h-1,Math.ceil(cy+r0));y++)for(let x=Math.max(0,Math.floor(cx-r0));x<=Math.min(w-1,Math.ceil(cx+r0));x++){
+    if((x-cx)**2+(y-cy)**2>r0*r0)continue;const i=(y*w+x)*4;for(let c=0;c<3;c++){s[c]+=d[i+c];q[c]+=d[i+c]*d[i+c];}n++;}
+  if(!n)return null;const m=s.map(v=>v/n),sd=Math.sqrt(q.reduce((a,v,c)=>a+Math.max(0,v/n-m[c]*m[c]),0));return{m,sd,r0};}
+/* Idea 5: grow outwards from the ring centre while colours stay close to the subject's own colours and change gently from pixel to pixel.
+   wide=0 stops early (tight), wide=1 accepts more colour change. Never grows farther than a couple of ring radii. */
+function sgGrow(I,wide){const{w,h,N,d,cx,cy,R}=I,sd=sgSeed(I);if(!sd)return null;
+  const tol=30+30*wide+2*sd.sd,step=tol*.45,lim=(R*(2.2+wide))**2,b=new Uint8Array(N),stk=new Int32Array(N);let sp=0;
+  const near=(i,j)=>{const a=i*4,c=j*4;return Math.hypot(d[a]-d[c],d[a+1]-d[c+1],d[a+2]-d[c+2])<=step;};
+  const fromMean=j=>Math.hypot(d[j*4]-sd.m[0],d[j*4+1]-sd.m[1],d[j*4+2]-sd.m[2]);
+  for(let y=Math.max(0,Math.floor(cy-sd.r0));y<=Math.min(h-1,Math.ceil(cy+sd.r0));y++)for(let x=Math.max(0,Math.floor(cx-sd.r0));x<=Math.min(w-1,Math.ceil(cx+sd.r0));x++){
+    if((x-cx)**2+(y-cy)**2<=sd.r0*sd.r0){const i=y*w+x;b[i]=1;stk[sp++]=i;}}
+  const add=(i,j)=>{if(b[j])return;const x=j%w,y=(j/w)|0;if((x-cx)**2+(y-cy)**2>lim)return;if(fromMean(j)>tol||!near(i,j))return;b[j]=1;stk[sp++]=j;};
+  while(sp){const i=stk[--sp],x=i%w;if(x>0)add(i,i-1);if(x<w-1)add(i,i+1);if(i>=w)add(i,i-w);if(i<N-w)add(i,i+w);}
+  const o=sgTidy(b,I);return o?sgUp(sgSoft(o,w,h),I):null;}
+/* best split point of a histogram (Otsu): returns {t, eta} where eta (0..1) says how cleanly the two sides separate */
+function sgOtsu(hist,total){let sum=0;for(let v=0;v<256;v++)sum+=v*hist[v];let wb=0,sb=0,best=-1,bt=128;
+  for(let v=0;v<256;v++){wb+=hist[v];if(!wb)continue;const wf=total-wb;if(!wf)break;sb+=v*hist[v];const mb=sb/wb,mf=(sum-sb)/wf,between=wb*wf*(mb-mf)*(mb-mf);if(between>best){best=between;bt=v;}}
+  let vr=0;const mean=sum/total;for(let v=0;v<256;v++)vr+=hist[v]*(v-mean)*(v-mean);return{t:bt,eta:vr?best/(total*vr):0};}
+/* Idea 6: one number per pixel (brightness, or colourfulness) split into two groups at the best threshold; the group the ring centre is in is the subject.
+   Works on pictures with a dark figure on a light ground, or the other way round, even when the ground is not one flat colour. */
+function sgSplit(I){const{w,h,N,d,cx,cy,R}=I,sd=sgSeed(I);if(!sd)return null;const roi=(R*2.4)**2;let best=null;
+  for(const kind of['light','sat']){const v=new Uint8Array(N),hist=new Float64Array(256);let tot=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,p=i*4,r=d[p],g=d[p+1],bl=d[p+2];v[i]=kind==='light'?Math.round(.299*r+.587*g+.114*bl):Math.max(r,g,bl)-Math.min(r,g,bl);
+      if((x-cx)**2+(y-cy)**2<=roi){hist[v[i]]++;tot++;}}
+    if(tot<50)continue;const o=sgOtsu(hist,tot),sm=kind==='light'?.299*sd.m[0]+.587*sd.m[1]+.114*sd.m[2]:Math.max(...sd.m)-Math.min(...sd.m);
+    if(!best||o.eta>best.eta)best={v,t:o.t,eta:o.eta,high:sm>o.t,roi};}
+  if(!best||best.eta<.25)return null;
+  const b=new Uint8Array(N);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if((x-cx)**2+(y-cy)**2<=best.roi&&((best.v[i]>best.t)===best.high))b[i]=1;}
+  const o=sgTidy(b,I);return o?sgUp(sgSoft(o,w,h),I):null;}
+/* Idea 7: how different is each pixel from the colours along the picture border (a few clusters, so a busy ground counts too)? Far from all of them = subject. */
+function sgUnlike(I){const{w,h,N,d,cx,cy,R}=I,K=4,pts=[];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(x<3||y<3||x>=w-3||y>=h-3)pts.push((y*w+x)*4);
+  if(pts.length<K)return null;const cen=new Float32Array(K*3);
+  for(let c=0;c<K;c++){const p=pts[Math.floor((c+.5)*pts.length/K)];cen[c*3]=d[p];cen[c*3+1]=d[p+1];cen[c*3+2]=d[p+2];}
+  for(let it=0;it<6;it++){const s=new Float32Array(K*3),n=new Float32Array(K);
+    for(const p of pts){let bc=0,bd=1e9;for(let c=0;c<K;c++){const e=(d[p]-cen[c*3])**2+(d[p+1]-cen[c*3+1])**2+(d[p+2]-cen[c*3+2])**2;if(e<bd){bd=e;bc=c;}}s[bc*3]+=d[p];s[bc*3+1]+=d[p+1];s[bc*3+2]+=d[p+2];n[bc]++;}
+    for(let c=0;c<K;c++)if(n[c]){cen[c*3]=s[c*3]/n[c];cen[c*3+1]=s[c*3+1]/n[c];cen[c*3+2]=s[c*3+2]/n[c];}}
+  const dist=new Uint8Array(N),hist=new Float64Array(256),roi=(R*2.4)**2;let tot=0;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,p=i*4;let m=1e9;for(let c=0;c<K;c++){const e=Math.hypot(d[p]-cen[c*3],d[p+1]-cen[c*3+1],d[p+2]-cen[c*3+2]);if(e<m)m=e;}
+    dist[i]=Math.min(255,Math.round(m*.58));if((x-cx)**2+(y-cy)**2<=roi){hist[dist[i]]++;tot++;}}
+  if(tot<50)return null;const o=sgOtsu(hist,tot);if(o.eta<.2)return null;
+  const b=new Uint8Array(N);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if((x-cx)**2+(y-cy)**2<=roi&&dist[i]>o.t)b[i]=1;}
+  const t=sgTidy(b,I);return t?sgUp(sgSoft(t,w,h),I):null;}
+
+/* ---------- choosing ---------- */
+/* a candidate's mask on the analysis grid, as 0/1 */
+function sgBits(m,I){const{W,H,w,h,N,k}=I,b=new Uint8Array(N);
+  for(let y=0;y<h;y++){const row=Math.min(H-1,Math.floor(y/k))*W;for(let x=0;x<w;x++)b[y*w+x]=m[row+Math.min(W-1,Math.floor(x/k))]>=128?1:0;}return b;}
+/* how alike two candidates are: overlap divided by combined area (1 = same) */
+function sgSim(a,b){const A=a.bits,B=b.bits;let i=0,u=0;for(let x=0;x<A.length;x++){const p=A[x],q=B[x];if(p|q){u++;if(p&q)i++;}}return u?i/u:1;}
+const SG_SAME=.9;   /* two options count as different when their overlap is below this */
+/* up to n options, best first, that really differ from each other: the best pop-out, the best whole figure, then whatever adds the most variety.
+   Options that score far below the best (the score is only a rough guide, so the cut is generous) are left out here; sgFill makes better ones if fewer than n remain. */
+function sgPick(cands,n=4){const pool=cands.filter(c=>c.bits).sort((a,b)=>b.score-a.score);if(!pool.length)return[];
+  const top=pool[0].score,ok=pool.filter(c=>c.score>=Math.max(-1.2,top-2.5)),pick=[],fits=c=>pick.every(p=>sgSim(p,c)<SG_SAME);
+  const add=c=>{if(c&&pick.length<n&&!pick.includes(c)&&fits(c))pick.push(c);};
+  add(ok.find(c=>c.kind==='pop'&&fits(c))||ok[0]);
+  add(ok.find(c=>c.kind==='whole'&&fits(c)));
+  while(pick.length<n){let bc=null,bv=-1e9;
+    for(const c of ok){if(pick.includes(c)||!fits(c))continue;const v=c.score+1.2*(1-Math.max(...pick.map(p=>sgSim(p,c))));if(v>bv){bv=v;bc=c;}}
+    if(!bc)break;pick.push(bc);}
   return pick;}
+/* grow (grow=1) or shrink (grow=0) a grid mask by `it` steps; every other step also uses the diagonals so the shape stays round */
+function sgMorph(b,w,h,it,grow){let a=b;
+  for(let t=0;t<it;t++){const o=new Uint8Array(w*h),diag=t&1;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;let hit=grow?a[i]:1;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;if(!diag&&dx&&dy)continue;const nx=x+dx,ny=y+dy;
+        const v=nx<0||ny<0||nx>=w||ny>=h?(grow?0:1):a[ny*w+nx];if(grow){if(v)hit=1;}else if(!v)hit=0;}
+      o[i]=grow?hit:(a[i]&&hit?1:0);}a=o;}return a;}
+function sgFromGrid(b,I){return sgUp(sgSoft(b,I.w,I.h),I);}
+/* a new candidate, scored like the others */
+function sgMake(id,name,kind,mask,I){const c={id,name,kind,mask};c.bits=sgBits(mask,I);c.feat=sgFeatures(mask,I,c.bits);c.score=sgPlausible(c.feat,kind==='whole');return c;}
+/* plain round shapes around the ring: the last resort, so there are always four options */
+function sgShape(I,id,name,rx,ry,dy){const{W,H,k,cx,cy,R}=I,c=mk();c.width=W;c.height=H;const x=c.getContext('2d',{willReadFrequently:true});
+  x.fillStyle='#000';x.beginPath();x.ellipse(cx/k,(cy+dy*R)/k,rx*R/k,ry*R/k,0,0,TAU);x.fill();
+  const a=x.getImageData(0,0,W,H).data,m=new Uint8Array(W*H);for(let i=0;i<m.length;i++)m[i]=a[i*4+3];return sgMake(id,name,'pop',m,I);}
+/* make new options until there are n of them. For each of the two best options, build variants (tighter, looser, smoother, and for a whole figure
+   a higher or lower cut), then keep the best-scoring ones that really differ from what is already chosen. Last resort: plain shapes. */
+async function sgFill(pick,r,n=4){const I=r.I,out=pick.slice(),fits=c=>c&&out.every(p=>sgSim(p,c)<SG_SAME)&&c.feat.area>.003&&c.feat.area<.95,tick=sliceTimer();
+  const take=pool=>{while(out.length<n){const ok=pool.filter(fits).sort((a,b)=>b.score-a.score);if(!ok.length)break;out.push(ok[0]);}};
+  const variant=(base,grow,f,label)=>sgMake(base.id+'~'+label+f,base.name+', '+label,base.kind,sgFromGrid(sgMorph(base.bits,I.w,I.h,Math.max(2,Math.round(I.R*.07))*f,grow),I),I);
+  for(const base of pick.slice(0,2)){
+    for(const f of[1,2]){if(out.length>=n)break;const pool=[];
+      await tick();await nap();pool.push(variant(base,0,f,'tighter'));await nap();pool.push(variant(base,1,f,'looser'));
+      if(f===1){const s2=Math.max(2,Math.round(I.R*.06)),m=(b,g)=>sgMorph(b,I.w,I.h,s2,g);await nap();
+        pool.push(sgMake(base.id+'~smooth',base.name+', smoother',base.kind,sgFromGrid(m(m(m(m(base.bits,1),0),0),1),I),I));
+        if(base.kind==='whole')for(const[cutAt,label]of[[-.3,'hair and hat only'],[.9,'down to the shoulders']]){await nap();pool.push(sgMake(base.id+'~cut'+cutAt,base.name+', '+label,'pop',sgTop(base.mask,I,cutAt),I));}}
+      take(pool);}}
+  const shapes=[['round','Round shape',1.05,1.05,0],['wide','Wide round shape',1.5,1.5,0],['tall','Tall oval',.85,1.25,-.15],['large','Large round shape',2,2,0]];
+  take(shapes.map(([id,name,rx,ry,dy])=>sgShape(I,'shape-'+id,name,rx,ry,dy)));
+  return out;}
+/* the one call the Auto button needs: exactly n different options (fewer only if the picture is too small to tell apart) */
+async function sgFour(r,n=4){let p=sgPick(r.cands,n);if(p.length<n)p=await sgFill(p,r,n);return p;}
 
 /* ===== 05e-snap.js ===== */
 /* ---------- edge snapping: the magnetic-lasso idea applied to an automatic selection ----------
@@ -949,20 +1071,20 @@ function sgContour(b,W,H,sx,sy){const dx=[1,1,0,-1,-1,-1,0,1],dy=[0,1,1,1,0,-1,-
     if(found<0)break;const d=(bk+found)%8,pd=(bk+found-1)%8,nx=x+dx[d],ny=y+dy[d],bx=x+dx[pd],by=y+dy[pd];
     if(first<0)first=ny*W+nx;else if(x===sx&&y===sy&&ny*W+nx===first)break;
     let nb=0;for(let q=0;q<8;q++)if(nx+dx[q]===bx&&ny+dy[q]===by){nb=q;break;}
-    x=nx;y=ny;bk=nb;if(x===sx&&y===sy&&first>=0&&guard>2){/* back at the start: stop when the next step repeats the first */}
+    x=nx;y=ny;bk=nb;   /* back at the start: the check above stops when the next step repeats the first one */
     pts.push({x,y});}
   return pts;}
 /* cheapest route between two points inside the corridor (null when the corridor does not connect them) */
 function sgRoute(a,b,corr,W,H,pad){const G=magGrad(),x0=Math.max(0,Math.min(a.x,b.x)-pad),y0=Math.max(0,Math.min(a.y,b.y)-pad),x1=Math.min(W,Math.max(a.x,b.x)+pad+1),y1=Math.min(H,Math.max(a.y,b.y)+pad+1),w=x1-x0,h=y1-y0,N=w*h;
   const dist=new Float32Array(N).fill(1e30),prev=new Int32Array(N).fill(-1),done=new Uint8Array(N),hp=new Int32Array(N*8+8),hk=new Float32Array(N*8+8);let hn=0;
-  const push=(i,k)=>{let p=hn++;while(p>0){const q=(p-1)>>1;if(hk[q]<=k)break;hp[p]=hp[q];hk[p]=hk[q];p=q;}hp[p]=i;hk[p]=k;};
+  const heapPush=(i,k)=>{let p=hn++;while(p>0){const q=(p-1)>>1;if(hk[q]<=k)break;hp[p]=hp[q];hk[p]=hk[q];p=q;}hp[p]=i;hk[p]=k;};
   const pop=()=>{const r=hp[0];hn--;const ki=hp[hn],kk=hk[hn];let p=0;while(true){let c=p*2+1;if(c>=hn)break;if(c+1<hn&&hk[c+1]<hk[c])c++;if(hk[c]>=kk)break;hp[p]=hp[c];hk[p]=hk[c];p=c;}hp[p]=ki;hk[p]=kk;return r;};
-  const s=(a.y-y0)*w+(a.x-x0),t=(b.y-y0)*w+(b.x-x0);dist[s]=0;push(s,0);
+  const s=(a.y-y0)*w+(a.x-x0),t=(b.y-y0)*w+(b.x-x0);dist[s]=0;heapPush(s,0);
   while(hn){const i=pop();if(done[i])continue;done[i]=1;if(i===t)break;const ix=i%w,iy=(i/w)|0,di=dist[i];
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=ix+dx,ny=iy+dy;if(nx<0||ny<0||nx>=w||ny>=h)continue;const j=ny*w+nx;if(done[j])continue;
-      const gi=(y0+ny)*W+x0+nx;if(!corr[gi])continue;const nd=di+G.lut[G.g[gi]]*(dx&&dy?1.414:1);if(nd<dist[j]){dist[j]=nd;prev[j]=i;push(j,nd);}}}
+      const gi=(y0+ny)*W+x0+nx;if(!corr[gi])continue;const nd=di+G.lut[G.g[gi]]*(dx&&dy?1.414:1);if(nd<dist[j]){dist[j]=nd;prev[j]=i;heapPush(j,nd);}}}
   if(!done[t])return null;const out=[];let i=t;while(i>=0){out.push({u:x0+i%w+.5,v:y0+((i/w)|0)+.5});i=prev[i];}return out.reverse();}
-function sgSnap(m){const W=st.sw,H=st.sh,N=W*H,b=new Uint8Array(N);let any=0;for(let i=0;i<N;i++)if(m[i]>=128){b[i]=1;any++;}
+async function sgSnap(m){const tick=sliceTimer();const W=st.sw,H=st.sh,N=W*H,b=new Uint8Array(N);let any=0;for(let i=0;i<N;i++)if(m[i]>=128){b[i]=1;any++;}
   if(any<200||any>N*.97)return m;
   const{lab,sizes}=sgLabel(b,W,H),first=new Int32Array(sizes.length).fill(-1);for(let i=0;i<N;i++){const l=lab[i];if(l&&first[l]<0)first[l]=i;}
   const comps=[];for(let l=1;l<sizes.length;l++)if(sizes[l]>=Math.max(300,any*.02))comps.push(l);comps.sort((p,q)=>sizes[q]-sizes[p]);
@@ -980,7 +1102,7 @@ function sgSnap(m){const W=st.sw,H=st.sh,N=W*H,b=new Uint8Array(N);let any=0;for
   const c=mk();c.width=W;c.height=H;const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';
   const G=magGrad(),cost=(pts)=>{let c=0;for(const p of pts)c+=G.lut[G.g[Math.min(H-1,Math.floor(p.v))*W+Math.min(W-1,Math.floor(p.u))]];return c/Math.max(1,pts.length);};
   for(const{A,O}of polys){x.beginPath();let started=false;
-    for(let i=0;i<A.length;i++){const a=A[i],bb=A[(i+1)%A.length],r=sgRoute(a,bb,corr,W,H,d+2),old=(O[i]||[]).map(p=>({u:p.x+.5,v:p.y+.5})),
+    for(let i=0;i<A.length;i++){await tick();const a=A[i],bb=A[(i+1)%A.length],r=sgRoute(a,bb,corr,W,H,d+2),old=(O[i]||[]).map(p=>({u:p.x+.5,v:p.y+.5})),
         /* keep the old piece unless the new route really runs along stronger edges */
         seg=r&&(!old.length||cost(r)<cost(old)*.8)?r:old.length>1?old:[{u:a.x+.5,v:a.y+.5},{u:bb.x+.5,v:bb.y+.5}];
       seg.forEach((p,j)=>{if(!started){x.moveTo(p.u,p.v);started=true;}else if(j||!i)x.lineTo(p.u,p.v);});}
@@ -1006,7 +1128,7 @@ function applyHide(m){if(!st.hideOn)return m;const w=st.sw,h=st.sh,k=2/Math.min(
   for(let y=0;y<h;y++){const py=(y+.5-h/2)*k;for(let x=0;x<w;x++){const i=y*w+x;if(!m[i])continue;const px=(x+.5-w/2)*k*f,X=px*co-py*si+st.ix,Y=px*si+py*co+st.iy,a=hideAlpha(X,Y);if(a<1)o[i]=Math.round(m[i]*a);}}
   return o;}
 function hideChanged(){st.softDirty=st.popDirty=st.fitDirty=true;syncHide();draw();}
-function setHideSide(name){if(name==='none')st.hideOn=false;else{st.hideOn=true;st.hideA=HIDE_SIDES[name];}lab(name==='none'?'Hide a side: off':'Hide a side: '+name);hideChanged();commit();}
+function setHideSide(name){if(name==='none')st.hideOn=false;else{st.hideOn=true;st.hideA=HIDE_SIDES[name];}stepLabel(name==='none'?'Hide a side: off':'Hide a side: '+name);hideChanged();commit();}
 function syncHide(){const b=$$('#hideSeg button');b.forEach(x=>{const v=x.dataset.v,on=v==='none'?!st.hideOn:st.hideOn&&Math.abs(((st.hideA-HIDE_SIDES[v])%360+540)%360-180)<1;x.setAttribute('aria-pressed',String(on));});
   $('#hideFine').hidden=!st.hideOn;$('#hideNote').textContent=st.hideOn&&!b.some(x=>x.getAttribute('aria-pressed')==='true')?'Custom angle. Drag the round handles on the ring.':'';}
 /* two round handles on the ring end of the hidden arc */
@@ -1023,29 +1145,29 @@ function hideGrab(e){if(!st.hideOn)return false;const g=geom(cv.width,effPad()),
 function hideDrag(e){const g=geom(cv.width,effPad()),q=toTok(pt(e)),a=Math.atan2(q.y-g.c,q.x-g.c)*180/Math.PI;
   const s0=st.hideA-st.hideW/2,e0=st.hideA+st.hideW/2;let s=hdrag==='s'?a:s0,en=hdrag==='e'?a:e0;
   let w=((en-s)%360+360)%360;w=clamp(w,20,300);if(hdrag==='s')s=en-w;else en=s+w;
-  st.hideW=Math.round(w);st.hideA=(((s+w/2)+540)%360)-180;if(typeof SLI!=='undefined'&&SLI.hideW)SLI.hideW.sync();hideChanged();}
+  st.hideW=Math.round(w);st.hideA=(((s+w/2)+540)%360)-180;if(SLI.hideW)SLI.hideW.sync();hideChanged();}
 
 /* ===== 06-history.js ===== */
 /* ---------- history: one stack for selection, view and ring changes ---------- */
-const H={a:[],i:-1};
+const HIST={a:[],i:-1};
 function snap(){return{m:st.mask,s:JSON.stringify(SETTINGS.map(k=>st[k]))};}
 /* read-only edit history: short text lines, saved with the token. Repeats of the same kind of step are counted, not listed. */
 const LOGMAX=150;st.log=[];
-function lab(t){st.lab=t;}
+function stepLabel(t){st.lab=t;}
 const KEYNAME={ix:'moved picture',iy:'moved picture',zoom:'resized picture',rot:'rotated picture',flip:'flipped picture',pad:'canvas padding',autoFit:'auto-fit canvas',popOn:'pop-out on/off',bgOn:'fill',bg:'fill colour'};
 function logStep(prev,s){let t=st.lab;st.lab=null;
-  if(!t){const a=JSON.parse(prev.s),b=JSON.parse(s.s),ch=[];SETTINGS.forEach((k,i)=>{if(JSON.stringify(a[i])!==JSON.stringify(b[i])){const n=KEYNAME[k]||(typeof SLI!=='undefined'&&SLI[k]&&SLI[k].label?SLI[k].label.textContent.toLowerCase():'ring '+k);if(!ch.includes(n))ch.push(n);}});
-    if(prev.m!==s.m&&!ch.length){const T={select:'Wand',lasso:'Lasso',magnet:'Magnet lasso',brush:'Brush'}[st.tool];t=T?T+(typeof curMode==='function'&&curMode()==='sub'?' removed':' added')+' to the selection':'Selection edited';}t=t||(ch.length?'Changed '+ch.slice(0,4).join(', ')+(ch.length>4?' …':''):'');}
+  if(!t){const a=JSON.parse(prev.s),b=JSON.parse(s.s),ch=[];SETTINGS.forEach((k,i)=>{if(JSON.stringify(a[i])!==JSON.stringify(b[i])){const n=KEYNAME[k]||(SLI[k]&&SLI[k].label?SLI[k].label.textContent.toLowerCase():'ring '+k);if(!ch.includes(n))ch.push(n);}});
+    if(prev.m!==s.m&&!ch.length){const T={select:'Wand',lasso:'Lasso',magnet:'Magnet lasso',brush:'Brush'}[st.tool];t=T?T+(curMode()==='sub'?' removed':' added')+' to the selection':'Selection edited';}t=t||(ch.length?'Changed '+ch.slice(0,4).join(', ')+(ch.length>4?' …':''):'');}
   if(!t)return;const L=st.log,last=L[L.length-1];
   if(last&&last.t===t)last.n++;else{L.push({t,n:1});if(L.length>LOGMAX)L.shift();}}
 function logLines(){return st.log.map(e=>e.n>1?e.t+' ×'+e.n:e.t);}
-function commit(keep){if(!st.src)return;if(!keep)wand=null;const s=snap(),cur=H.a[H.i];if(cur&&cur.m===s.m&&cur.s===s.s)return;if(cur&&H.i>=0)logStep(cur,s);if(typeof tipDone==='function'&&cur)tipDone();
-  H.a.length=H.i+1;H.a.push(s);if(H.a.length>40)H.a.shift();H.i=H.a.length-1;updHist();autosaveSoon();}
+function commit(keep){if(!st.src)return;if(!keep)wand=null;const s=snap(),cur=HIST.a[HIST.i];if(cur&&cur.m===s.m&&cur.s===s.s)return;if(cur&&HIST.i>=0)logStep(cur,s);if(cur)tipDone();
+  HIST.a.length=HIST.i+1;HIST.a.push(s);if(HIST.a.length>40)HIST.a.shift();HIST.i=HIST.a.length-1;updHist();autosaveSoon();}
 function restore(sn){wand=null;st.mask=sn.m;const v=JSON.parse(sn.s);SETTINGS.forEach((k,i)=>st[k]=v[i]);
   maskChanged();syncUI();thumbsSoon();draw();}
-function undo(){if(H.i<=0)return toast('Nothing to undo.');H.i--;restore(H.a[H.i]);updHist();}
-function redo(){if(H.i>=H.a.length-1)return toast('Nothing to redo.');H.i++;restore(H.a[H.i]);updHist();}
-function updHist(){$('#bUndo2').disabled=H.i<=0;$('#bRedo2').disabled=H.i>=H.a.length-1;$('#bUndo').disabled=H.i<=0;$('#bRedo').disabled=H.i>=H.a.length-1;}
+function undo(){if(HIST.i<=0)return toast('Nothing to undo.');HIST.i--;restore(HIST.a[HIST.i]);updHist();}
+function redo(){if(HIST.i>=HIST.a.length-1)return toast('Nothing to redo.');HIST.i++;restore(HIST.a[HIST.i]);updHist();}
+function updHist(){$('#bUndo2').disabled=HIST.i<=0;$('#bRedo2').disabled=HIST.i>=HIST.a.length-1;$('#bUndo').disabled=HIST.i<=0;$('#bRedo').disabled=HIST.i>=HIST.a.length-1;}
 let commitT=0;const commitSoon=()=>{clearTimeout(commitT);commitT=setTimeout(commit,350);};
 
 /* ===== 07-render.js ===== */
@@ -1105,7 +1227,7 @@ function selOverlay(ctx,g,S){refreshSel();const T=off(2,S),t=T.getContext('2d'),
   ctx.save();ctx.globalAlpha=tool?1:.7;ctx.drawImage(T,0,0);ctx.restore();}
 
 /* ---------- canvas sizing + draw loop (pad eases toward its auto-fit target) ---------- */
-const cv=$('#cv'),cx=cv.getContext('2d');let queued=false;
+const cv=$('#cv'),viewCtx=cv.getContext('2d');let queued=false;
 function draw(){if(queued)return;queued=true;requestAnimationFrame(frame);}
 function frame(){queued=false;let again=false;
   if(st.src&&st.autoFit){
@@ -1113,8 +1235,8 @@ function frame(){queued=false;let again=false;
     const dl=st.padT-st.padCur;
     if(st.snapPad||REDUCED){st.padCur=st.padT;st.snapPad=false;}
     else if(!st.lockPad){if(Math.abs(dl)<.0006)st.padCur=st.padT;else{st.padCur+=dl*.3;again=true;}}}
-  const S=cv.width;cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,S,S);cx.setTransform(st.vz,0,0,st.vz,st.vx*S,st.vy*S);render(cx,S);cx.setTransform(1,0,0,1,0,0);
-  if(tab==='image'&&typeof fitStatus==='function')fitStatus();
+  const S=cv.width;viewCtx.setTransform(1,0,0,1,0,0);viewCtx.clearRect(0,0,S,S);viewCtx.setTransform(st.vz,0,0,st.vz,st.vx*S,st.vy*S);render(viewCtx,S);viewCtx.setTransform(1,0,0,1,0,0);
+  if(tab==='image')fitStatus();
   if(again)draw();miniSoon();stripSoon();}
 new ResizeObserver(()=>{const r=cv.getBoundingClientRect(),S=clamp(Math.round(r.width*(devicePixelRatio||1)),200,1400);if(cv.width!==S)cv.width=cv.height=S;draw();}).observe(cv);
 
@@ -1191,7 +1313,7 @@ cv.addEventListener('pointermove',e=>{
     if(drag.view){st.vx+=(e.clientX-drag.x)*p.k/S;st.vy+=(e.clientY-drag.y)*p.k/S;clampView();draw();}
     else{const R=S*(.5-effPad())*st.vz;st.ix+=(e.clientX-drag.x)*p.k/R;st.iy+=(e.clientY-drag.y)*p.k/R;viewChanged();}
     drag={x:e.clientX,y:e.clientY,view:drag.view};}});
-const endP=e=>{if(!ptrs.has(e.pointerId))return;const moved=drag||gest||hdrag;if(hdrag){hdrag=null;lab('Hide a side: turned');}ptrs.delete(e.pointerId);if(ptrs.size<2)gest=null;drag=null;cv.classList.remove('grabbing');
+const endP=e=>{if(!ptrs.has(e.pointerId))return;const moved=drag||gest||hdrag;if(hdrag){hdrag=null;stepLabel('Hide a side: turned');}ptrs.delete(e.pointerId);if(ptrs.size<2)gest=null;drag=null;cv.classList.remove('grabbing');
   if(st.painting)endPaint();
   if(st.lasso)lassoApply();
   if(st.mag)magUp(e);
@@ -1215,67 +1337,89 @@ addEventListener('paste',e=>{const f=[...(e.clipboardData?.files||[])].find(f=>f
 /* ===== 08a-magnetic.js ===== */
 /* ---------- magnetic lasso: the outline is a least-effort path through the picture's edges (live-wire) ----------
    Hold and drag along an edge (release closes the outline), or click to place points and finish with Enter / Finish.
-   Costs come from the colour gradient, so the line prefers to run along strong edges. */
+   Costs come from the colour gradient, so the line prefers to run along strong edges.
+   The line may only wander a short way (the "reach") from where the cursor actually went, and the cursor only snaps to a clear edge that is
+   very close to it. Edges farther away are ignored, so you can always draw an area next to a strong edge. */
 let mgrad=null;
 function magGrad(){if(mgrad&&mgrad.d===st.sdata)return mgrad;const W=st.sw,H=st.sh,d=st.sdata,g=new Uint8Array(W*H);
   for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;let m=0;
     for(let c=0;c<3;c++){const a=(j)=>d[j*4+c],gx=a(i+1)*2+a(i+1-W)+a(i+1+W)-a(i-1)*2-a(i-1-W)-a(i-1+W),gy=a(i+W)*2+a(i+W-1)+a(i+W+1)-a(i-W)*2-a(i-W-1)-a(i-W+1),v=(Math.abs(gx)+Math.abs(gy))/8;if(v>m)m=v;}
     g[i]=m>255?255:m;}
   const h=new Uint32Array(256);for(let i=0;i<g.length;i+=3)h[g[i]]++;let n=0,tot=Math.ceil(g.length/3),cap=24;for(let v=0;v<256;v++){n+=h[v];if(n>=tot*.97){cap=Math.max(24,v);break;}}
-  const lut=new Float32Array(256);for(let v=0;v<256;v++){const t=Math.min(1,v/cap);lut[v]=.03+(1-t)*(1-t);}
-  return mgrad={d:st.sdata,g,lut};}
-/* shortest paths from (sx,sy) inside a window around it */
-function magTree(sx,sy,half){const W=st.sw,H=st.sh,G=magGrad(),x0=Math.max(0,sx-half),y0=Math.max(0,sy-half),x1=Math.min(W,sx+half+1),y1=Math.min(H,sy+half+1),w=x1-x0,h=y1-y0,N=w*h;
-  const dist=new Float32Array(N).fill(1e30),prev=new Int32Array(N).fill(-1),done=new Uint8Array(N);
-  const hp=new Int32Array(N*8+8),hk=new Float32Array(N*8+8);let hn=0;
-  const push=(i,k)=>{let p=hn++;while(p>0){const q=(p-1)>>1;if(hk[q]<=k)break;hp[p]=hp[q];hk[p]=hk[q];p=q;}hp[p]=i;hk[p]=k;};
-  const pop=()=>{const r=hp[0];hn--;const ki=hp[hn];let p=0;while(true){let c=p*2+1;if(c>=hn)break;if(c+1<hn&&hk[c+1]<hk[c])c++;if(hk[c]>=hk[hn])break;hp[p]=hp[c];hk[p]=hk[c];p=c;}hp[p]=ki;hk[p]=hk[hn];return r;};
-  const s=(sy-y0)*w+(sx-x0);dist[s]=0;push(s,0);
-  while(hn){const i=pop();if(done[i])continue;done[i]=1;const ix=i%w,iy=(i/w)|0,di=dist[i];
-    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=ix+dx,ny=iy+dy;if(nx<0||ny<0||nx>=w||ny>=h)continue;const j=ny*w+nx;if(done[j])continue;
-      const nd=di+G.lut[G.g[(y0+ny)*W+x0+nx]]*(dx&&dy?1.414:1);if(nd<dist[j]){dist[j]=nd;prev[j]=i;push(j,nd);}}}
-  return{x0,y0,w,h,prev,sx,sy};}
-function magTrace(T,tx,ty){const px=clamp(Math.round(tx),T.x0,T.x0+T.w-1),py=clamp(Math.round(ty),T.y0,T.y0+T.h-1),out=[];let i=(py-T.y0)*T.w+(px-T.x0);
-  while(i>=0){out.push({u:T.x0+i%T.w+.5,v:T.y0+((i/T.w)|0)+.5});i=T.prev[i];}out.reverse();
-  if(px!==Math.round(tx)||py!==Math.round(ty))out.push({u:tx,v:ty});return out;}
-/* move the cursor onto the strongest nearby edge */
-function magSnap(q,r){const W=st.sw,H=st.sh,G=magGrad();let bx=Math.round(q.u),by=Math.round(q.v),bs=-1;
-  for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){const x=Math.round(q.u)+dx,y=Math.round(q.v)+dy;if(x<1||y<1||x>=W-1||y>=H-1)continue;const dd=Math.hypot(dx,dy);if(dd>r)continue;
-    const sc=G.g[y*W+x]-dd*1.5;if(sc>bs){bs=sc;bx=x;by=y;}}
-  return{u:clamp(bx,0,st.sw-1),v:clamp(by,0,st.sh-1)};}
-function magScale(){const g=geom(cv.width,effPad()),S=cv.width/g.sc/st.vz;return{snap:clamp(Math.round(S*.016),2,14),half:clamp(Math.round(S*.3),40,260),auto:Math.max(24,Math.round(S*.14)),close:S*.025};}
-function magDown(e){const sc=magScale(),q=magSnap(imgPt(e),sc.snap);
+  const min=Math.max(20,Math.round(cap*.4)),lut=new Float32Array(256);   /* below min an edge is texture: it costs the same as flat ground, so the line is never lured onto it */
+  for(let v=0;v<256;v++){const t=v<min?0:Math.min(1,(v-min)/Math.max(1,cap-min));lut[v]=.03+(1-t)*(1-t);}
+  return mgrad={d:st.sdata,g,lut,min};}
+/* Shortest path from pixel a to pixel b, allowed only through pixels within `reach` of the guide line (where the cursor went).
+   Straying from the guide costs extra (quadratically), so on flat ground the line follows your hand and only a clear edge pulls it away.
+   Scratch arrays are reused between calls and only the touched cells are reset, so it stays cheap while the mouse moves. */
+let MR=null,mhp=new Int32Array(4096),mhk=new Float32Array(4096);
+function magRoute(a,b,guide,reach){const W=st.sw,H=st.sh,N=W*H,G=magGrad();
+  if(!MR||MR.N!==N)MR={N,dist:new Float32Array(N).fill(1e30),prev:new Int32Array(N).fill(-1),mark:new Uint8Array(N),gd:new Float32Array(N)};
+  const{dist,prev,mark,gd}=MR,cells=[],R=reach,r2=R*R,stepLen=Math.max(1,R/3);
+  const disc=(cx,cy)=>{const x0=Math.max(0,Math.floor(cx-R)),x1=Math.min(W-1,Math.ceil(cx+R)),y0=Math.max(0,Math.floor(cy-R)),y1=Math.min(H-1,Math.ceil(cy+R));
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const d2=(x-cx)*(x-cx)+(y-cy)*(y-cy);if(d2<=r2){const i=y*W+x;if(!mark[i]){mark[i]=1;cells.push(i);gd[i]=d2;}else if(d2<gd[i])gd[i]=d2;}}};   /* gd: squared distance to the guide */
+  for(let k=0;k<guide.length;k++){const p=guide[k];disc(p.u,p.v);
+    if(k){const q=guide[k-1],dx=p.u-q.u,dy=p.v-q.v,n=Math.ceil(Math.hypot(dx,dy)/stepLen);for(let t=1;t<n;t++)disc(q.u+dx*t/n,q.v+dy*t/n);}}
+  disc(a.u,a.v);disc(b.u,b.v);
+  const s=clamp(a.v,0,H-1)*W+clamp(a.u,0,W-1),t=clamp(b.v,0,H-1)*W+clamp(b.u,0,W-1);
+  let hn=0;
+  const heapPush=(i,k)=>{if(hn>=mhp.length){const p2=new Int32Array(hn*2),k2=new Float32Array(hn*2);p2.set(mhp);k2.set(mhk);mhp=p2;mhk=k2;}
+    let p=hn++;while(p>0){const q=(p-1)>>1;if(mhk[q]<=k)break;mhp[p]=mhp[q];mhk[p]=mhk[q];p=q;}mhp[p]=i;mhk[p]=k;};
+  const pop=()=>{const r=mhp[0];hn--;const ki=mhp[hn],kk=mhk[hn];let p=0;while(true){let c=p*2+1;if(c>=hn)break;if(c+1<hn&&mhk[c+1]<mhk[c])c++;if(mhk[c]>=kk)break;mhp[p]=mhp[c];mhk[p]=mhk[c];p=c;}mhp[p]=ki;mhk[p]=kk;return r;};
+  dist[s]=0;heapPush(s,0);
+  while(hn){const k0=mhk[0],i=pop();if(k0>dist[i])continue;if(i===t)break;const ix=i%W,iy=(i/W)|0,di=dist[i];
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=ix+dx,ny=iy+dy;if(nx<0||ny<0||nx>=W||ny>=H)continue;const j=ny*W+nx;if(!mark[j])continue;
+      const nd=di+G.lut[G.g[j]]*(dx&&dy?1.414:1)*(1+6*gd[j]/r2);if(nd<dist[j]){dist[j]=nd;prev[j]=i;heapPush(j,nd);}}}
+  const out=[];if(dist[t]<1e29){let i=t;while(i>=0){out.push({u:i%W+.5,v:((i/W)|0)+.5});i=prev[i];}out.reverse();}
+  else out.push({u:a.u+.5,v:a.v+.5},{u:b.u+.5,v:b.v+.5});   /* cannot happen with a connected corridor; draw a straight line rather than nothing */
+  for(const i of cells){dist[i]=1e30;prev[i]=-1;mark[i]=0;gd[i]=0;}
+  return out;}
+/* move the cursor onto a clear edge that is very close to it; nearer edges win, and weak texture is ignored */
+function magSnap(q,r){const W=st.sw,H=st.sh,G=magGrad(),cx=Math.round(q.u),cy=Math.round(q.v);let bx=cx,by=cy,bs=0;
+  for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){const x=cx+dx,y=cy+dy;if(x<1||y<1||x>=W-1||y>=H-1)continue;const dd=Math.hypot(dx,dy);if(dd>r)continue;
+    const g=G.g[y*W+x];if(g<G.min)continue;const f=1-dd/(r+1),sc=g*f*f;if(sc>bs){bs=sc;bx=x;by=y;}}
+  return{u:clamp(bx,0,W-1),v:clamp(by,0,H-1)};}
+/* sizes are set by what you see on screen: snap = how close the cursor must be to an edge, reach = how far the line may stray from your path (both in picture pixels) */
+function magScale(){const g=geom(cv.width,effPad()),S=cv.width/g.sc/st.vz,k=S/cv.width;return{snap:clamp(Math.round(7*k),1,30),reach:clamp(Math.round(16*k),3,70),auto:Math.max(24,Math.round(S*.14)),close:S*.025};}
+const magPx=p=>({u:Math.floor(p.u),v:Math.floor(p.v)});   /* an anchor (pixel centre) as a pixel */
+function magDown(e){const sc=magScale(),raw=imgPt(e),q=magSnap(raw,sc.snap);
   if(st.mag){/* click mode: closing click near the start, otherwise a new point at the end of the live path */
     const m=st.mag;m.down={x:e.clientX,y:e.clientY};m.moved=false;m.press=true;m.mode=curMode(e);return;}
-  st.mag={mode:curMode(e),fixed:[{u:q.u+.5,v:q.v+.5}],anc:[{u:q.u+.5,v:q.v+.5}],path:[],tree:magTree(q.u,q.v,sc.half),cur:q,down:{x:e.clientX,y:e.clientY},moved:false,press:true,click:false};magSync();}
-function magPath(){const m=st.mag;return m.tree?magTrace(m.tree,m.cur.u,m.cur.v):[];}
+  st.mag={mode:curMode(e),fixed:[{u:q.u+.5,v:q.v+.5}],anc:[{u:q.u+.5,v:q.v+.5}],path:[],cur:q,raw,trail:[],down:{x:e.clientX,y:e.clientY},moved:false,press:true,click:false};magSync();}
+/* live path: from the last anchor to the cursor, only near where the cursor has been (the trail while dragging, a straight line in click mode) */
+function magPath(){const m=st.mag,a=m.anc[m.anc.length-1],guide=[{u:a.u,v:a.v}];if(!m.click)guide.push(...m.trail);guide.push(m.raw);
+  return magRoute(magPx(a),m.cur,guide,magScale().reach);}
 function magMove(e){const m=st.mag;if(!m)return;const sc=magScale();
   if(m.press&&Math.hypot(e.clientX-m.down.x,e.clientY-m.down.y)>5)m.moved=true;
   if(!m.press&&!m.click)return;
-  m.cur=magSnap(imgPt(e),sc.snap);m.path=magPath();
+  const raw=imgPt(e);m.raw=raw;m.cur=magSnap(raw,sc.snap);
+  if(m.press&&m.moved&&!m.click){const l=m.trail.length?m.trail[m.trail.length-1]:m.anc[m.anc.length-1];if(Math.hypot(raw.u-l.u,raw.v-l.v)>=Math.max(1,sc.reach/3))m.trail.push(raw);}
+  m.path=magPath();
   if(m.path.length>sc.auto*1.5&&(m.press&&m.moved||m.click)){/* keep the older part of the line, start a new live segment from a point behind the cursor */
     const keep=Math.round(sc.auto*.5),idx=m.path.length-1-keep,p=m.path[idx];
-    m.fixed.push(...m.path.slice(1,idx+1));m.anc.push({u:p.u,v:p.v});m.tree=magTree(Math.round(p.u-.5),Math.round(p.v-.5),sc.half);m.path=magPath();}
+    m.fixed.push(...m.path.slice(1,idx+1));m.anc.push({u:p.u,v:p.v});
+    let j=-1,bd=1e30;m.trail.forEach((t,n)=>{const dd=Math.hypot(t.u-p.u,t.v-p.v);if(dd<bd){bd=dd;j=n;}});m.trail=j>=0?m.trail.slice(j+1):[];   /* the trail after the new anchor */
+    m.path=magPath();}
   magSync();}
 function magUp(e){const m=st.mag;if(!m||!m.press)return;m.press=false;
   if(m.moved){magMove(e);magFinish();return;}
   /* a click: place a point (or close when clicking the first one) */
-  const sc=magScale(),q=magSnap(imgPt(e),sc.snap),a0=m.anc[0];
+  const sc=magScale(),raw=imgPt(e),q=magSnap(raw,sc.snap),a0=m.anc[0];
   if(m.click&&m.anc.length>=2&&Math.hypot(q.u-a0.u,q.v-a0.v)<=sc.close){magFinish();return;}
   if(!m.click){m.click=true;magSync();return;}
-  m.cur=q;m.path=magPath();m.fixed.push(...m.path.slice(1));m.anc.push({u:q.u+.5,v:q.v+.5});m.tree=magTree(q.u,q.v,sc.half);m.path=[];magSync();}
+  m.raw=raw;m.cur=q;m.path=magPath();m.fixed.push(...m.path.slice(1));m.anc.push({u:q.u+.5,v:q.v+.5});m.trail=[];m.path=[];magSync();}
 function magPts(){const m=st.mag;return m.fixed.concat(m.path.slice(1));}
 function magSync(){const m=st.mag;if(!m){st.magDraw=null;}else{st.magDraw={pts:magPts(),mode:m.mode,anc:m.anc};}
   for(const id of['magDone','magBack','magCancel']){const b=$('#'+id);if(b)b.hidden=!(m&&m.click);}const h=$('#magHint');if(h)h.hidden=!!(m&&m.click);draw();}
 function magBack(){const m=st.mag;if(!m||!m.click)return;
   if(m.anc.length<=1){magCancel();draw();return;}
   m.anc.pop();const a=m.anc[m.anc.length-1];const at=m.fixed.findIndex((p,i)=>i&&Math.abs(p.u-a.u)<.6&&Math.abs(p.v-a.v)<.6);if(at>=0)m.fixed.length=at+1;
-  m.tree=magTree(Math.round(a.u-.5),Math.round(a.v-.5),magScale().half);m.path=magPath();magSync();}
+  m.trail=[];m.path=magPath();magSync();}
 function magCancel(){if(st.mag||st.magDraw){st.mag=null;st.magDraw=null;const h=$('#magHint');if(h)h.hidden=false;for(const id of['magDone','magBack','magCancel']){const b=$('#'+id);if(b)b.hidden=true;}}}
 function magFinish(){const m=st.mag;if(!m)return;let pts=magPts();
   /* close with a snapped line back to the start where it is close enough, otherwise straight */
   const last=m.anc[m.anc.length-1],a0=m.anc[0];
-  if(Math.hypot(last.u-a0.u,last.v-a0.v)>1){const T=magTree(Math.round(last.u-.5),Math.round(last.v-.5),magScale().half),c=magTrace(T,a0.u-.5,a0.v-.5);pts=pts.concat(c.slice(1));}
+  if(Math.hypot(last.u-a0.u,last.v-a0.v)>1){const c=magRoute(magPx(last),magPx(a0),[last,a0],magScale().reach);pts=pts.concat(c.slice(1));}
   const L={pts,mode:m.mode};magCancel();if(pts.length>=3)lassoApply(L);else draw();}
 $('#magDone').onclick=magFinish;$('#magBack').onclick=magBack;$('#magCancel').onclick=()=>{magCancel();draw();};
 
@@ -1290,7 +1434,7 @@ function loadCanvas(full,info){
   st.pal=extractPalette(s);renderPalette();
   Object.assign(st,ADJ_DEFAULT,HIDE_DEF,{ix:0,iy:0,zoom:1,rot:0,flip:1,snapPad:true,vz:1,vx:0,vy:0,eReach:edgeReachDefault(),gap:0,autoSens:50,autoShrink:0});eSess=null;wand=null;clampView();
   $('#srcInfo').textContent=info;
-  H.a=[];H.i=-1;st.log=[];st.lab=null;updHist();if(typeof sgClose==='function')sgClose();}
+  HIST.a=[];HIST.i=-1;st.log=[];st.lab=null;updHist();sgClose();}
 function loadFile(f){
   if(f.size>LIMITS.file)return toast('That file is too large (limit about 120 MB).');
   busy(1,'Loading image…');const url=URL.createObjectURL(f),im=new Image();
@@ -1305,6 +1449,13 @@ function loadFile(f){
     st.popOn=true;syncUI();commit();draw();busy(-1);dismissCoach(true);setTab('image');
     st.sgPending=true;};
   im.onerror=()=>{busy(-1);toast('Could not read that image.');};im.src=url;}
+/* A point inside the sample picture's hat, so the first view already shows a pop-out. It belongs to the art drawn below. */
+const SAMPLE_HAT={x:420,y:250};
+function loadSample(){
+  loadCanvas(sampleArt(),'Sample art. Use Open, drop an image on the preview, or paste one with Ctrl/⌘+V.');
+  Object.assign(st,START_VIEW);
+  const sel=wandSel(SAMPLE_HAT.x,SAMPLE_HAT.y),m=new Uint8Array(st.mask.length);for(let i=0;i<m.length;i++)if(sel[i])m[i]=255;
+  st.mask=m;maskChanged();}
 function sampleArt(){
   const c=mk();c.width=c.height=800;const x=c.getContext('2d');
   const bg=x.createLinearGradient(0,0,0,800);bg.addColorStop(0,'#1e1b4b');bg.addColorStop(.6,'#7a3f7a');bg.addColorStop(1,'#f59e6b');x.fillStyle=bg;x.fillRect(0,0,800,800);
@@ -1350,8 +1501,8 @@ async function embedImage(){const r=embedCrop(),key=r.x+','+r.y+','+r.w+','+r.h;
   if(st.embed&&st.embed.key===key)return{...st.embed,crop:r};
   let alpha=false;const d=st.sdata,W=st.sw;
   for(let y=r.y;y<r.y+r.h&&!alpha;y++)for(let x=r.x;x<r.x+r.w;x++)if(d[(y*W+x)*4+3]<250){alpha=true;break;}
-  const k=st.full.width/st.sw,fx=Math.round(r.x*k),fy=Math.round(r.y*k),fw=Math.max(1,Math.min(st.full.width-fx,Math.round(r.w*k))),fh=Math.max(1,Math.min(st.full.height-fy,Math.round(r.h*k)));
-  const c=mk();c.width=fw;c.height=fh;const x=c.getContext('2d');if(!alpha){x.fillStyle='#fff';x.fillRect(0,0,fw,fh);}x.drawImage(st.full,fx,fy,fw,fh,0,0,fw,fh);
+  const k=st.full.width/st.sw,cropX=Math.round(r.x*k),fy=Math.round(r.y*k),fw=Math.max(1,Math.min(st.full.width-cropX,Math.round(r.w*k))),fh=Math.max(1,Math.min(st.full.height-fy,Math.round(r.h*k)));
+  const c=mk();c.width=fw;c.height=fh;const x=c.getContext('2d');if(!alpha){x.fillStyle='#fff';x.fillRect(0,0,fw,fh);}x.drawImage(st.full,cropX,fy,fw,fh,0,0,fw,fh);
   let blob=await new Promise(res=>c.toBlob(res,'image/webp',.92));
   if(!blob||blob.type!=='image/webp')blob=await new Promise(res=>c.toBlob(res,alpha?'image/png':'image/jpeg',.92));
   st.embed={key,type:blob.type,bytes:new Uint8Array(await blob.arrayBuffer())};return{...st.embed,crop:r};}
@@ -1470,7 +1621,7 @@ const SL={
  hideD:{label:'Overlap the ring',min:0,max:100,step:1,unit:'%',k:.01,def:0,fx:'hide',tip:'0% tucks the pop-out fully behind the ring. Higher lets it cover part of the ring.'},
  lInt:{label:'Strength',min:0,max:150,step:1,unit:'%',k:.01,def:100,fx:'ring',tip:'How strong the light and shade are. 0% is flat.'}
 };
-const SLI={},syncers=[];let bgVer=-1;
+let bgVer=-1;
 function fx(kind){if(kind==='wand'){wandRetune();return;}
   if(kind==='auto'){autoRetune();return;}
   if(kind==='edge'||kind==='shift'||kind==='gap'){edgeRetune(kind);return;}
@@ -1481,19 +1632,21 @@ function fx(kind){if(kind==='wand'){wandRetune();return;}
   if(kind==='view'||kind==='fit')st.fitDirty=true;
   if(kind==='soft'){st.softDirty=st.popDirty=st.fitDirty=true;}
   if(kind==='ring')thumbsSoon();draw();}
+/* sliders that are being held; one shared pair of window listeners lets go of all of them (instead of two listeners per slider) */
+const heldSliders=new Set();
+for(const ev of['pointerup','pointercancel'])addEventListener(ev,()=>{[...heldSliders].forEach(f=>f());},true);
 function mkSlider(key,host){const s=SL[key],dec=s.step<1?1:0,fmt=v=>(+v).toFixed(dec);
   host.classList.add('row','srow');host.title=s.tip+'  (double-click the name to reset)';
   host.innerHTML='<label for="r_'+key+'">'+s.label+'</label><input id="r_'+key+'" type="range" min="'+s.min+'" max="'+s.max+'" step="'+s.step+'"><span class="nv"><input type="number" inputmode="decimal" aria-label="'+s.label+' value" min="'+s.min+'" max="'+s.max+'" step="'+s.step+'"><em>'+s.unit+'</em></span>';
   const label=host.querySelector('label'),range=host.querySelector('input[type=range]'),num=host.querySelector('input[type=number]');
   /* while the thumb is held, recalculations (which refresh every control) must never write to it: the pointer is the only authority */
-  let held=false,lastInput=0;
+  let held=false,lastInput=0;const release=()=>{held=false;heldSliders.delete(release);};
   const sync=()=>{if(held)return;const v=st[key]/s.k;range.value=v;num.value=fmt(Math.round(v/s.step)*s.step);};
-  range.addEventListener('pointerdown',()=>{held=true;});
-  for(const ev of['pointerup','pointercancel'])addEventListener(ev,()=>{held=false;},true);
-  range.addEventListener('blur',()=>{held=false;});
+  range.addEventListener('pointerdown',()=>{held=true;heldSliders.add(release);});
+  range.addEventListener('blur',release);
   const set=(v,fromNum)=>{lastInput=performance.now();st[key]=+(v*s.k).toFixed(6);if(fromNum)range.value=v;else num.value=fmt(v);fx(s.fx);};
   /* on release the state is read back from the thumb, so what is applied is exactly where the thumb sits */
-  const settle=()=>{held=false;const v=+range.value;if(!isNaN(v)){st[key]=+(v*s.k).toFixed(6);num.value=fmt(Math.round(v/s.step)*s.step);}};
+  const settle=()=>{release();const v=+range.value;if(!isNaN(v)){st[key]=+(v*s.k).toFixed(6);num.value=fmt(Math.round(v/s.step)*s.step);}};
   const done=()=>{settle();finish();};
   const finish=()=>s.fx==='wand'?wandDone():s.fx==='auto'?autoCommit():(s.fx==='edge'||s.fx==='shift'||s.fx==='gap')?edgeCommit():commit();
   range.addEventListener('input',()=>set(+range.value));range.addEventListener('change',done);
@@ -1541,9 +1694,9 @@ function updBadge(){const b=$('#badge'),m=curMode(),T={move:'Move',select:'Selec
   b.className='badge'+(st.tool==='move'||st.space?'':' '+m);b.lastChild.textContent=st.space?'Pan (Space held)':st.tool==='move'?T:T+' · '+(m==='sub'?'Remove':'Add');}
 
 /* ---------- selection actions: toolbar buttons + "More" menu ---------- */
-function clearSel(){if(!st.src||!st.selCount)return;lab('Selection cleared');st.mask=new Uint8Array(st.mask.length);maskChanged();draw();commit();toast('Selection cleared. Undo brings it back.');}
-function invertSel(){if(!st.src)return;lab('Selection inverted');const m=new Uint8Array(st.mask.length),d=st.sdata;for(let i=0;i<m.length;i++)m[i]=d[i*4+3]>8?255-st.mask[i]:0;st.mask=m;maskChanged();draw();commit();}
-function morphSel(grow){if(!st.src||!st.selCount)return;const n=st.nudge;lab((grow?'Grew':'Shrank')+' the edge by '+n+' px');morph(grow,n);draw();commit();}
+function clearSel(){if(!st.src||!st.selCount)return;stepLabel('Selection cleared');st.mask=new Uint8Array(st.mask.length);maskChanged();draw();commit();toast('Selection cleared. Undo brings it back.');}
+function invertSel(){if(!st.src)return;stepLabel('Selection inverted');const m=new Uint8Array(st.mask.length),d=st.sdata;for(let i=0;i<m.length;i++)m[i]=d[i*4+3]>8?255-st.mask[i]:0;st.mask=m;maskChanged();draw();commit();}
+function morphSel(grow){if(!st.src||!st.selCount)return;const n=st.nudge;stepLabel((grow?'Grew':'Shrank')+' the edge by '+n+' px');morph(grow,n);draw();commit();}
 $('#bAuto').onclick=()=>{if(tab!=='popout')setTab('popout');runSuggest();};$('#bClear').onclick=clearSel;
 const menu=$('#moreMenu'),bMore=$('#bMore');
 function closeMenu(){menu.hidden=true;bMore.setAttribute('aria-expanded','false');}
@@ -1570,7 +1723,7 @@ syncers.push(()=>$('#bPrev').setAttribute('aria-pressed',String(st.prev)));
 syncers.push(updBadge);
 syncers.push(()=>$('#bIso').setAttribute('aria-pressed',String(st.iso)));
 /* ---------- edge tools ---------- */
-const fixNow=()=>{if(!st.selCount)return toast('Choose the pop-out first, then fix its edges.');lab('Fix edges automatically');busy(1,'Fixing edges…');setTimeout(()=>{try{fixEdges(false);}finally{busy(-1);}},20);};
+const fixNow=()=>{if(!st.selCount)return toast('Choose the pop-out first, then fix its edges.');stepLabel('Fix edges automatically');busy(1,'Fixing edges…');setTimeout(()=>{try{fixEdges(false);}finally{busy(-1);}},20);};
 $('#bFixEdges').onclick=fixNow;
 $('#bClean').onclick=()=>{if(!st.selCount)return toast('Nothing is selected yet.');const c=cleanMask(st.mask,bounds(),speckArea(),true);
   if(!c.specks&&!c.filled)return toast('No specks or holes this small.');
@@ -1622,14 +1775,13 @@ $('#bFitScale').onclick=()=>{if(!popBounds())return;fitMode();const b=popBounds(
   const s=Math.min(1,L/Math.max(-b.x0,b.x1,-b.y0,b.y1));if(s>=.9995){fitDone('Already fits.');return;}
   const z=clamp(st.zoom*s,.1,8),r=z/st.zoom;st.zoom=z;st.ix*=r;st.iy*=r;SLI.zoom.sync();fitDone('Scaled to '+Math.round(st.zoom*100)+'% so it fits.');};
 function push(dir){if(!popBounds())return;fitMode();const o=overflow(st.pad);
-  const need={L:o.r,R:o.l,U:o.b,D:o.t}[dir],ax=dir==='L'||dir==='R'?'ix':'iy',sg=dir==='L'||dir==='U'?-1:1;
+  const need={L:o.r,R:o.l,U:o.b,D:o.t}[dir],ax=dir==='L'||dir==='R'?'ix':'iy',sign=dir==='L'||dir==='U'?-1:1;
   if(need<=.002){fitDone('Nothing to push that way: that side already fits.');return;}
-  st[ax]+=sg*need;fitDone(Math.max(overflow(st.pad).l,overflow(st.pad).r,overflow(st.pad).t,overflow(st.pad).b)>.002?'Pushed as far as it goes; the other sides still stick out. Try Scale down to fit.':'Pushed to fit.');}
+  st[ax]+=sign*need;fitDone(Math.max(overflow(st.pad).l,overflow(st.pad).r,overflow(st.pad).t,overflow(st.pad).b)>.002?'Pushed as far as it goes; the other sides still stick out. Try Scale down to fit.':'Pushed to fit.');}
 [['bPushL','L'],['bPushR','R'],['bPushU','U'],['bPushD','D']].forEach(([i,d])=>$('#'+i).onclick=()=>push(d));
 
 /* ===== 11a-suggest-ui.js ===== */
 /* ---------- Auto suggestions: a full-screen layer with large options; clicking one applies it (Undo reverts) ---------- */
-/* exported suggestBest */
 let sg=null;
 const SG_KIND={whole:'Whole figure',pop:'Head & hair only'};
 function sgClose(){const had=!!(sg||st.sgShow);sg=null;st.sgShow=null;st.sgCv=null;const b=$('#sgBar');if(b)b.hidden=true;if(had)draw();}
@@ -1658,27 +1810,25 @@ function sgRender(){const list=$('#sgList');list.textContent='';
     b.onclick=()=>sgApply(c);
     list.appendChild(b);});
   $('#sgBar').dataset.n=sg.pick.length;$('#sgBar').hidden=false;sg.sel=-1;sgPreview(null);const f=list.querySelector('.sg-card');if(f)f.focus({preventScroll:true});}
-function sgApply(c){if(!c)return;lab('Auto suggestion applied'+(c.label?': '+c.label:''));let m=c.mask.slice();const matte=!!c.mask.bg;
-  if(matte&&!autoFixOn())for(let i=0;i<m.length;i++)m[i]=m[i]>=128?255:0;
+function sgApply(c){if(!c)return;stepLabel('Auto suggestion applied'+(c.label?': '+c.label:''));let m=c.mask.slice();const isMatte=!!c.mask.bg;
+  if(isMatte&&!autoFixOn())for(let i=0;i<m.length;i++)m[i]=m[i]>=128?255:0;
   st.mask=m;maskChanged();let note='Pop-out applied. Refine it with Click, Paint or Trace, or Undo.';
-  if(matte&&autoFixOn()){st.bgC=c.mask.bg;st.bgAuto=true;st.defr=1;eSess=null;}
-  else if(!matte&&autoFixOn()){try{fixEdges(true);}catch(e){}}
+  if(isMatte&&autoFixOn()){st.bgC=c.mask.bg;st.bgAuto=true;st.defr=1;eSess=null;}
+  else if(!isMatte&&autoFixOn()){try{fixEdges(true);}catch(e){}}
   st.popOn=true;sgClose();syncUI();draw();commit();toast(note);}
-function runSuggest(){if(!st.src)return;busy(1,'Finding suggestions…');
-  setTimeout(()=>{let r=null;try{r=sgCandidates();}catch(e){}
-    busy(-1);
-    const pick=r?sgPick(r.cands).filter(c=>c.score>(c.kind==='pop'?-.3:0)):[];
+let sgRunning=false;
+function runSuggest(){if(!st.src||sgRunning)return;sgRunning=true;busy(1,'Finding suggestions…');const src=st.src;
+  setTimeout(async()=>{let r=null;try{r=await sgCandidates();}catch(e){}finally{busy(-1);sgRunning=false;}
+    if(st.src!==src)return;   /* another picture was opened while we worked: drop the result */
+    let pick=[];try{pick=r?await sgFour(r):[];}catch(e){}
     if(!pick.length){sgClose();toast('No clear suggestion. Open the Pop-out step and click the part that should pop out.');setTab('popout');setTool('select');return;}
     sg={I:r.I,pick,sel:-1};sgRender();},30);}
 addEventListener('keydown',e=>{if(e.key==='Escape'&&sg&&!$('#sgBar').hidden){e.preventDefault();e.stopPropagation();sgClose();}},true);
 $('#sgClose').onclick=sgClose;
 
-/* apply the top suggestion straight away (used by the tests; the app always lets the user choose) */
-function suggestBest(kind,id){const r=sgCandidates(),c=id?r.cands.find(x=>x.id===id):sgPick(r.cands).find(x=>!kind||x.kind===kind);if(!c)return false;sgApply(c);return true;}
-
 /* ===== 11b-guided.js ===== */
 /* ---------- Guided and Studio modes, Fine-tune drawers, edge styles, Hide a side, tips, progress, Find ---------- */
-st.studio=window.TW_STUDIO===true;   /* always Guided; tests preset the all-visible layout through window.TW_STUDIO */
+st.studio=new URLSearchParams(location.search).has('studio');   /* Guided by default. Open the page with ?studio at the end of the address for the all-visible Studio layout (there is no button for it) */
 const TOOL_NAMES={select:['Click','Select'],brush:['Paint','Brush'],magnet:['Trace','Magnet']};
 function applyMode(){document.body.classList.toggle('simple',!st.studio);
   for(const[k,v]of Object.entries(TOOL_NAMES)){const s=$('.tbtn[data-tool='+k+'] span');if(s)s.textContent=st.studio?v[1]:v[0];}
@@ -1696,7 +1846,7 @@ $$('.fineBtn').forEach(b=>b.onclick=()=>{fineOpen[b.dataset.fine]=fineOpen[b.dat
 /* Edge style: three presets that set feather and halo removal together */
 const EDGE_STYLES={crisp:{feather:.5,defr:1},natural:{feather:2,defr:.5},soft:{feather:4,defr:.8}};
 const edgeNow=()=>Object.keys(EDGE_STYLES).find(k=>Math.abs(EDGE_STYLES[k].feather-st.feather)<.01&&Math.abs(EDGE_STYLES[k].defr-st.defr)<.02)||'';
-bindSeg($('#edgeSeg'),edgeNow,v=>{if(!st.src)return;Object.assign(st,EDGE_STYLES[v]);fx('defr');st.softDirty=st.popDirty=st.fitDirty=true;SLI.feather.sync();SLI.defr.sync();lab('Edge style: '+v);draw();commit();});
+bindSeg($('#edgeSeg'),edgeNow,v=>{if(!st.src)return;Object.assign(st,EDGE_STYLES[v]);fx('defr');st.softDirty=st.popDirty=st.fitDirty=true;SLI.feather.sync();SLI.defr.sync();stepLabel('Edge style: '+v);draw();commit();});
 /* Hide a side */
 $$('#hideSeg button').forEach(b=>b.addEventListener('click',()=>{if(st.src)setHideSide(b.dataset.v);}));
 syncers.push(syncHide);
@@ -1754,6 +1904,47 @@ addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()===
 /* More menu extras for tools that left the toolbar in Guided mode */
 $('#mLasso').onclick=()=>{closeMenu();setTool('lasso');};$('#mIso').onclick=()=>{closeMenu();$('#bIso').click();};
 
+/* ===== 11c-dropper.js ===== */
+/* ---------- colour dropper: pick a colour from the token you see ---------- */
+/* Press the dropper next to any colour, then click the token. On touch: press, slide to the spot, lift your finger.
+   It reads the preview canvas itself, so the colour you pick is the colour you see (ring, shading and all). */
+let drop=null,dropDown=false;
+const dropLoupe=document.createElement('div');dropLoupe.id='dropLoupe';dropLoupe.hidden=true;dropLoupe.innerHTML='<i></i><b></b>';document.body.appendChild(dropLoupe);
+const DROP_ICON='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3z"/></svg>';
+/* the colour under the pointer as '#rrggbb', or null over empty (see-through) space */
+function dropRead(e){const p=pt(e),x=Math.floor(p.x),y=Math.floor(p.y);
+  if(x<0||y<0||x>=cv.width||y>=cv.height)return null;
+  const d=viewCtx.getImageData(x,y,1,1).data;if(d[3]<200)return null;
+  return '#'+[d[0],d[1],d[2]].map(v=>v.toString(16).padStart(2,'0')).join('');}
+function dropShow(e){const hex=dropRead(e);
+  if(!hex){dropLoupe.hidden=true;return null;}
+  dropLoupe.hidden=false;dropLoupe.firstChild.style.background=hex;dropLoupe.lastChild.textContent=hex.toUpperCase();
+  dropLoupe.style.left=e.clientX+'px';dropLoupe.style.top=e.clientY+'px';dropLoupe.classList.toggle('below',e.clientY<90);return hex;}
+function dropStart(input,btn){dropStop();drop={input,btn};btn.setAttribute('aria-pressed','true');cv.dataset.dropper='1';
+  toast(matchMedia('(pointer:coarse)').matches?'Press the token, slide to a colour, then lift your finger.':'Click the token to pick a colour. Esc cancels.');}
+function dropStop(){if(!drop)return;drop.btn.setAttribute('aria-pressed','false');delete cv.dataset.dropper;dropLoupe.hidden=true;dropDown=false;drop=null;}
+function dropMake(input){const b=document.createElement('button');b.type='button';b.className='dropper';b.title='Pick a colour from the token';
+  b.setAttribute('aria-label','Pick a colour from the token');b.setAttribute('aria-pressed','false');b.innerHTML=DROP_ICON;
+  b.onclick=()=>{if(drop&&drop.btn===b)dropStop();else dropStart(input,b);};return b;}
+$$('.pal').forEach(sp=>{sp.after(dropMake($('#'+sp.dataset.for)));sp.closest('.row').classList.add('rowPal');});   /* rowPal: label on top, colours below (they no longer fit beside it on a phone) */
+$('#bg').before(dropMake($('#bg')));
+$$('input[type=color]').forEach(i=>{i.title='Choose any colour';});   /* the round colour box opens the normal colour window */
+
+/* While picking, the preview must not paint, select or pan: these run first (capture phase on the board) and stop the event. */
+const dropBoard=$('#board');
+dropBoard.addEventListener('pointerdown',e=>{if(!drop||e.target!==cv)return;e.preventDefault();e.stopPropagation();cv.setPointerCapture(e.pointerId);dropDown=true;dropShow(e);},true);
+dropBoard.addEventListener('pointermove',e=>{if(!drop||e.target!==cv)return;e.stopPropagation();if(dropDown||e.pointerType==='mouse')dropShow(e);},true);
+dropBoard.addEventListener('pointerup',e=>{if(!drop||!dropDown)return;e.stopPropagation();dropDown=false;
+  const hex=dropRead(e),el=drop.input;dropLoupe.hidden=true;
+  if(!hex){toast('Nothing to pick there. Try a spot on the token.');return;}
+  el.value=hex;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
+  dropStop();hud('Picked '+hex.toUpperCase());},true);
+dropBoard.addEventListener('pointercancel',e=>{if(!drop)return;dropDown=false;dropLoupe.hidden=true;},true);
+cv.addEventListener('pointerleave',()=>{dropLoupe.hidden=true;});
+addEventListener('keydown',e=>{if(drop&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();dropStop();}},true);
+/* touching anything other than the token or the dropper itself ends the pick */
+addEventListener('pointerdown',e=>{if(drop&&!dropBoard.contains(e.target)&&!e.target.closest('.dropper'))dropStop();},true);
+
 /* ===== 12-looks.js ===== */
 /* ---------- pattern grid, colour swatches, looks ---------- */
 const patBtns={};
@@ -1806,10 +1997,10 @@ function buildLooks(){const box=$('#looks');box.innerHTML='';
     box.appendChild(d);};
   saved.forEach((l,i)=>add(l,i));LOOKS.forEach(l=>add(l));}
 function applyLook(l){const f=lookFull(l);RING_KEYS.forEach(k=>st[k]=f[k]);syncUI();thumbsSoon();draw();commit();}
-const rnd=(a,b)=>a+Math.random()*(b-a),pick=a=>a[Math.floor(Math.random()*a.length)];
-$('#bShuffleLook').onclick=()=>{const f=pick(PAT_ORDER),P=PAT[f],m=pick(METALS),g=Math.random()<.3?pick(GRADS):null,t=Math.random()<.45?pick(TEX.slice(1))[0]:'none';
-  applyLook({formula:f,color:m[1],colorKey:g?g[0]:m[0],gradOn:!!g,g1:g?g[1]:'#ff8a1f',g2:g?g[2]:'#7a0c10',gAng:g?g[3]*Math.PI/180:Math.PI/4,accent:pick(METALS)[1],width:+rnd(.09,.16).toFixed(2),
-    count:Math.round(clamp(P.n*rnd(.75,1.3),P.min,P.max)),depth:+rnd(.35,.8).toFixed(2),tex:t,texAmt:TEX_AMT[t]||.6,eAmt:Math.round(rnd(3,9)),eLen:+rnd(.7,1.4).toFixed(2),texRot:Math.random()<.5?0:Math.PI/2,lAng:Math.random()*TAU,seed:1+Math.floor(Math.random()*9999),eCol:pick(['#5ec8ff','#c7b3ff','#ffd36b','#7dff9b'])});};
+const randomBetween=(a,b)=>a+Math.random()*(b-a),randomItem=a=>a[Math.floor(Math.random()*a.length)];
+$('#bShuffleLook').onclick=()=>{const f=randomItem(PAT_ORDER),P=PAT[f],m=randomItem(METALS),g=Math.random()<.3?randomItem(GRADS):null,t=Math.random()<.45?randomItem(TEX.slice(1))[0]:'none';
+  applyLook({formula:f,color:m[1],colorKey:g?g[0]:m[0],gradOn:!!g,g1:g?g[1]:'#ff8a1f',g2:g?g[2]:'#7a0c10',gAng:g?g[3]*Math.PI/180:Math.PI/4,accent:randomItem(METALS)[1],width:+randomBetween(.09,.16).toFixed(2),
+    count:Math.round(clamp(P.n*randomBetween(.75,1.3),P.min,P.max)),depth:+randomBetween(.35,.8).toFixed(2),tex:t,texAmt:TEX_AMT[t]||.6,eAmt:Math.round(randomBetween(3,9)),eLen:+randomBetween(.7,1.4).toFixed(2),texRot:Math.random()<.5?0:Math.PI/2,lAng:Math.random()*TAU,seed:1+Math.floor(Math.random()*9999),eCol:randomItem(['#5ec8ff','#c7b3ff','#ffd36b','#7dff9b'])});};
 $('#bTexShuffle').onclick=()=>{st.seed=1+Math.floor(Math.random()*9999);draw();thumbsSoon();commit();};
 ['#bShuffleLook','#bSaveLook'].forEach(q=>$(q).addEventListener('click',e=>e.preventDefault()));
 $('#bSaveLook').onclick=()=>{$('#saveName').value='';$('#saveDlg').showModal();setTimeout(()=>$('#saveName').focus(),30);};
@@ -1833,10 +2024,10 @@ function thumbsNow(){if(tab!=='ring')return;thumbsStale=false;
 /* ---------- tabs ---------- */
 const TABS=['image','popout','ring','export'];let tab='image';
 function setTab(name,focus){tab=name;$('#toast').classList.remove('on');document.body.dataset.step=name;TABS.forEach(t=>{const sel=t===name;$('#t-'+t).setAttribute('aria-selected',String(sel));$('#t-'+t).tabIndex=sel?0:-1;$('#p-'+t).hidden=!sel;});
-  if(name!=='popout'&&typeof sgClose==='function')sgClose();
+  if(name!=='popout')sgClose();
   stepTool();rove();
   if(name==='popout'&&st.sgPending&&!st.selCount&&st.src){st.sgPending=false;setTimeout(()=>{if(tab==='popout'&&!st.selCount)runSuggest();},80);}
-  if(typeof showTip==='function'){showTip();updProgress();}
+  showTip();updProgress();
   if(focus)$('#t-'+name).focus();
   if(name==='ring'&&thumbsStale)thumbsNow();if(name==='export'){updExport();miniSoon(true);}
   if(!DESKTOP.matches)scrollTo({top:0});else $('.inspector').scrollTop=0;}
@@ -1849,16 +2040,16 @@ $$('[data-next]').forEach(b=>b.onclick=()=>setTab(b.dataset.next));
 /* ---------- export ---------- */
 /* st.exportWhat: token | ring | pop | layers.  st.exportFmt: png | webp */
 const FMT={png:{type:'image/png',ext:'png'},webp:{type:'image/webp',ext:'webp'}};
-function zipStore(files){const enc=new TextEncoder(),d=new Date(),dt=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate(),tm=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),parts=[],cd=[];let off=0;
+function zipStore(files){const enc=new TextEncoder(),d=new Date(),dt=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate(),tm=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),parts=[],cd=[];let zipPos=0;
   for(const f of files){const nm=enc.encode(f.name),crc=crc32(f.bytes),lh=new DataView(new ArrayBuffer(30));
     lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(8,0,true);lh.setUint16(10,tm,true);lh.setUint16(12,dt,true);
     lh.setUint32(14,crc,true);lh.setUint32(18,f.bytes.length,true);lh.setUint32(22,f.bytes.length,true);lh.setUint16(26,nm.length,true);lh.setUint16(28,0,true);
     parts.push(new Uint8Array(lh.buffer),nm,f.bytes);
     const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(10,0,true);ch.setUint16(12,tm,true);ch.setUint16(14,dt,true);
-    ch.setUint32(16,crc,true);ch.setUint32(20,f.bytes.length,true);ch.setUint32(24,f.bytes.length,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,off,true);
-    cd.push(new Uint8Array(ch.buffer),nm);off+=30+nm.length+f.bytes.length;}
+    ch.setUint32(16,crc,true);ch.setUint32(20,f.bytes.length,true);ch.setUint32(24,f.bytes.length,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,zipPos,true);
+    cd.push(new Uint8Array(ch.buffer),nm);zipPos+=30+nm.length+f.bytes.length;}
   let cds=0;for(const p of cd)cds+=p.length;
-  const end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cds,true);end.setUint32(16,off,true);
+  const end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cds,true);end.setUint32(16,zipPos,true);
   return new Blob([...parts,...cd,new Uint8Array(end.buffer)],{type:'application/zip'});}
 /* one rendered image: the whole token or a single layer, as PNG or WebP (falls back to PNG where WebP is unavailable) */
 async function renderImage(layer,fmt,embed){const S=st.exportSize,c=mk();c.width=c.height=S;
@@ -1873,9 +2064,7 @@ async function renderImage(layer,fmt,embed){const S=st.exportSize,c=mk();c.width
   out.set(bytes);out.set([0x54,0x4b,0x57,0x53],bytes.length);dv.setUint32(bytes.length+4,pl.length,true);out.set(pl,bytes.length+8);dv.setUint32(4,out.length-8,true);
   return{blob:new Blob([out],{type:'image/webp'}),ext};}
 const exportBase=()=>($('#fname').value||'').trim().replace(/[\\/:*?"<>|]+/g,'').replace(/\.(png|webp|zip)$/i,'')||'token';
-async function saveBlob(blob,name){let dl=null;try{dl=window.claude&&window.claude.use?await window.claude.use('downloads'):null;}catch(e){}
-  if(dl){try{await dl.save({filename:name,data:blob});toast('Saved '+name);return;}catch(e){if(e&&e.code==='declined')return;}}
-  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);toast('Downloading '+name);}
+function saveBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);toast('Downloading '+name);}
 async function exportFile(){const what=st.exportWhat,base=exportBase(),fmt=st.exportFmt,embed=st.embedOn;
   if(what==='token'){const r=await renderImage(undefined,fmt,embed);return{blob:r.blob,name:base+'.'+r.ext};}
   if(what==='ring'||what==='pop'){const r=await renderImage(what,fmt,false);return{blob:r.blob,name:base+(what==='ring'?'-ring.':'-popout.')+r.ext};}
@@ -1919,7 +2108,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 addEventListener('pagehide',autosaveNow);
 async function autoRestore(){
   try{const r=await idbDo('readonly',s=>s.get(AUTO_KEY));
-    if(r&&validMeta(r.meta)&&r.img instanceof Uint8Array&&r.img.length<LIMITS.file&&H.a.length<=1){
+    if(r&&validMeta(r.meta)&&r.img instanceof Uint8Array&&r.img.length<LIMITS.file&&HIST.a.length<=1){
       await restoreProject({meta:r.meta,img:r.img},'Welcome back. Your last session was restored.');
       if(typeof r.name==='string')$('#fname').value=r.name.slice(0,80);
       if([256,512,1024,2048].includes(r.size)){st.exportSize=r.size;syncUI();}}}
@@ -1938,8 +2127,8 @@ function setStrip(on){stripOn=on;$('#tableStrip').hidden=!on;$('.canvas-col').cl
 $('#mTable').onclick=()=>{closeMenu();setStrip(!stripOn);};
 
 /* grid cells are a tenth of the board width in pixels, set here so they stay square on the board and on the wide, short strip */
-{const col=$('.canvas-col'),board=$('#board'),sync=()=>{const w=board.clientWidth;if(w)col.style.setProperty('--cell',(w/10)+'px');};
- new ResizeObserver(sync).observe(board);sync();}
+{const col=$('.canvas-col'),boardEl=$('#board'),sync=()=>{const w=boardEl.clientWidth;if(w)col.style.setProperty('--cell',(w/10)+'px');};
+ new ResizeObserver(sync).observe(boardEl);sync();}
 
 /* ===== 14-keyboard-boot.js ===== */
 /* ---------- keyboard ---------- */
@@ -2003,9 +2192,7 @@ function syncUI(){syncers.forEach(f=>f());updExport();}
 
 /* ---------- boot ---------- */
 applyTheme();buildLooks();
-loadCanvas(sampleArt(),'Sample art. Use Open, drop an image on the preview, or paste one with Ctrl/⌘+V.');
-Object.assign(st,{zoom:1.3,iy:.05});
-{const sel=wandSel(420,250),m=new Uint8Array(st.mask.length);for(let i=0;i<m.length;i++)if(sel[i])m[i]=255;st.mask=m;maskChanged();}   // pre-select the hat so the pop-out shows on first view
+loadSample();
 applyMode();applyFine();setTab('image');syncUI();commit();draw();
 if(!store.get('tw_coach'))$('#coach').hidden=false;
 rove();{const t=store.get('tw_table');setStrip(t===null?DESKTOP.matches:t==='1');}autoRestore();

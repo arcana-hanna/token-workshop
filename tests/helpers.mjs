@@ -15,12 +15,13 @@ export async function launch() {
 export async function openApp(browser, { width = 1280, height = 800, touch = false, keepCoach = false, storageState, step = 'popout', guided = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, storageState, acceptDownloads: true });
   const page = await ctx.newPage();
-  if (!guided) await page.addInitScript(() => { window.TW_STUDIO = true; });
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') page.errors.push(m.text()); });
-  await page.goto(pageUrl);
+  await page.goto(guided ? pageUrl : pageUrl + '?studio');   // ?studio = the all-visible layout
   await page.waitForFunction(() => typeof st !== 'undefined' && st.src);
+  /* test-only: apply one Auto suggestion straight away (the app itself always lets the user choose) */
+  await page.evaluate(() => { window.suggestBest = async (kind, id) => { const r = await sgCandidates(), c = id ? r.cands.find((x) => x.id === id) : sgPick(r.cands).find((x) => !kind || x.kind === kind); if (!c) return false; sgApply(c); return true; }; });
   if (!keepCoach) await page.evaluate(() => dismissCoach(true));
   await page.evaluate((s) => setTab(s), step);   // most tests exercise the pop-out tools
   return page;

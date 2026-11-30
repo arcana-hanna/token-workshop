@@ -12,6 +12,9 @@ const DESKTOP=matchMedia('(min-width:860px),(min-width:640px) and (orientation:l
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 const mk=()=>document.createElement('canvas');
 const WORK_MAX=1600,FULL_MAX=3072;
+/* Long jobs: `const tick=sliceTimer(); ... await tick();` inside a loop. It only pauses (so the browser can paint and react) once ~16 ms of work have passed. */
+const nap=()=>new Promise(r=>setTimeout(r,0));
+function sliceTimer(ms=16){let t=performance.now();return async()=>{if(performance.now()-t>ms){await nap();t=performance.now();}};}
 
 /* ---------- icons ---------- */
 const IC={

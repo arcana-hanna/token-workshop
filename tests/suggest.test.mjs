@@ -25,7 +25,7 @@ test('Auto applies nothing by itself: a full-screen layer offers large options, 
   await page.click('#bAuto');
   await page.waitForSelector('#sgList .sg-card', { timeout: 20000 });
   const cards = await page.$$eval('#sgList .sg-card', (a) => a.length);
-  assert.ok(cards >= 2 && cards <= 4, 'cards ' + cards);
+  assert.equal(cards, 4, 'always four options, got ' + cards);
   assert.equal(await page.evaluate(() => st.selCount), 0, 'nothing applied by Auto itself');
   assert.equal(await page.$eval('#sgList .sg-card .best', (e) => e.textContent), 'Best guess');
   const lay = await page.evaluate(() => { const r = document.querySelector('#sgBar').getBoundingClientRect(), c = document.querySelector('#sgList .sg-card canvas').getBoundingClientRect();
@@ -70,7 +70,7 @@ test('hard scene (busy background, body below the ring): at least one of the sug
     const W = st.sw, H = st.sh, I = sgInput(), k = I.k, cxI = I.cx / k, cyI = I.cy / k, riI = I.ri / k, RI = I.R / k, band = Math.PI * (RI * RI - riI * riI);
     const t = document.createElement('canvas'); t.width = W; t.height = H; const x = t.getContext('2d'); x.fillStyle = '#000'; x.beginPath(); x.ellipse(300, 252, 100, 124, 0, 0, 7); x.fill();
     const d = x.getImageData(0, 0, W, H).data, truth = (i) => d[i * 4 + 3] > 128;
-    const { cands } = sgCandidates(), pick = sgPick(cands);
+    const { cands } = await sgCandidates(), pick = sgPick(cands);
     const err = (m) => { let n = 0; for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) { if (Math.hypot(xx - cxI, y - cyI) <= riI) continue; if ((m[y * W + xx] >= 128) !== truth(y * W + xx)) n++; } return n / band; };
     return { picks: pick.map((c) => c.id + ' ' + err(c.mask).toFixed(2)), best: Math.min(...pick.map((c) => err(c.mask))), first: err(pick[0].mask) };
   }, SCENE);
@@ -87,7 +87,51 @@ test('edge snapping pulls a slightly-off outline onto the real edge', async () =
     const o = document.createElement('canvas'); o.width = o.height = W; const ox = o.getContext('2d'); ox.fillStyle = '#000'; ox.beginPath(); ox.ellipse(252, 247, 153, 187, .3, 0, 7); ox.fill();   // wobbly, a few px off
     const e = ox.getImageData(0, 0, W, W).data; for (let i = 0; i < W * W; i++) off[i] = e[i * 4 + 3] > 128 ? 255 : 0;
     const iou = (m) => { let a = 0, b = 0; for (let i = 0; i < W * W; i++) { const p = m[i] >= 128, q = truth[i] >= 128; if (p || q) b++; if (p && q) a++; } return a / b; };
-    const snapped = sgSnap(off); return { before: iou(off), after: iou(snapped) };
+    const snapped = await sgSnap(off); return { before: iou(off), after: iou(snapped) };
   });
   assert.ok(r.after > r.before + .01 && r.after > .98, JSON.stringify(r));
+});
+
+/* Auto must always offer four options that really differ, whatever the picture looks like */
+const FLAT = `(() => { const c = document.createElement('canvas'); c.width = c.height = 500; const x = c.getContext('2d'); x.fillStyle = '#808080'; x.fillRect(0, 0, 500, 500); return c; })()`;
+const NOISE = `(() => { const c = document.createElement('canvas'); c.width = c.height = 500; const x = c.getContext('2d'); let z = 3; const r = () => (z = (z * 1664525 + 1013904223) >>> 0) / 4294967296; for (let i = 0; i < 4000; i++) { x.fillStyle = 'rgb(' + (r() * 255 | 0) + ',' + (r() * 255 | 0) + ',' + (r() * 255 | 0) + ')'; x.fillRect(r() * 500, r() * 500, 10, 10); } return c; })()`;
+const PLAIN = `(() => { const c = document.createElement('canvas'); c.width = c.height = 500; const x = c.getContext('2d'); x.fillStyle = '#eee8d8'; x.fillRect(0, 0, 500, 500); x.fillStyle = '#31405e'; x.beginPath(); x.ellipse(250, 260, 120, 170, 0, 0, 7); x.fill(); return c; })()`;
+const TINY = `(() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#eee8d8'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#31405e'; x.fillRect(20, 20, 24, 30); return c; })()`;
+for (const [name, scene] of [['busy background', SCENE], ['plain background', PLAIN], ['one flat colour (nothing to find)', FLAT], ['random noise', NOISE], ['tiny picture', TINY]]) {
+  test('Auto offers four different options: ' + name, async () => {
+    const page = await openApp(browser);
+    const r = await page.evaluate(async (src) => {
+      loadCanvas(eval(src), 'scene'); st.zoom = 2.2; viewChanged();
+      const four = await sgFour(await sgCandidates());
+      let maxSim = 0; for (let i = 0; i < four.length; i++) for (let j = i + 1; j < four.length; j++) maxSim = Math.max(maxSim, sgSim(four[i], four[j]));
+      return { n: four.length, maxSim, ids: four.map((c) => c.id), names: new Set(four.map((c) => c.name + '|' + c.kind)).size, kinds: four.map((c) => c.kind) };
+    }, scene);
+    assert.equal(r.n, 4, JSON.stringify(r));
+    assert.ok(r.maxSim < .9, 'two options nearly the same: ' + JSON.stringify(r));
+    assert.equal(r.names, 4, 'each option has its own name and kind: ' + JSON.stringify(r));
+    assert.ok(new Set(r.ids).size === 4);
+  });
+}
+
+test('the Auto layer shows four cards with different masks (button path)', async () => {
+  const page = await openApp(browser);
+  await page.evaluate(async (src) => { loadCanvas(eval(src), 'scene'); st.zoom = 2.2; viewChanged(); st.sgPending = false; setTab('popout'); clearSel(); commit(); }, PLAIN);
+  await page.click('#bAuto'); await page.waitForSelector('#sgList .sg-card', { timeout: 20000 });
+  assert.equal(await page.$$eval('#sgList .sg-card', (a) => a.length), 4);
+  const maxSim = await page.evaluate(() => { let m = 0; for (let i = 0; i < sg.pick.length; i++) for (let j = i + 1; j < sg.pick.length; j++) m = Math.max(m, sgSim(sg.pick[i], sg.pick[j])); return m; });
+  assert.ok(maxSim < .9, 'cards too alike ' + maxSim);
+  const names = await page.$$eval('#sgList .sg-card', (a) => a.map((e) => e.querySelector('b').textContent + '|' + e.querySelector('.k').textContent));
+  assert.equal(new Set(names).size, 4, names.join(' | '));
+  assert.deepEqual(page.errors, []);
+});
+
+test('an option made by the variant step (tighter / looser) really is smaller / larger', async () => {
+  const page = await openApp(browser);
+  const r = await page.evaluate(async (src) => {
+    loadCanvas(eval(src), 'scene'); st.zoom = 2.2; viewChanged();
+    const rr = await sgCandidates(), base = rr.cands.find((c) => c.id === 'matte') || rr.cands[0], out = await sgFill([base], rr, 4);
+    const area = (c) => c.feat.area; return { base: area(base), others: out.slice(1).map((c) => [c.id, area(c)]) };
+  }, PLAIN);
+  const tight = r.others.find(([id]) => /tighter/.test(id)), loose = r.others.find(([id]) => /looser/.test(id));
+  assert.ok(tight && tight[1] < r.base && loose && loose[1] > r.base, JSON.stringify(r));
 });

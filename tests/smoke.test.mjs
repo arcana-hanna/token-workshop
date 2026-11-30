@@ -11,7 +11,7 @@ after(async () => { await browser.close(); });
 
 test('boots with sample art, a pre-selected pop-out and no console errors', async () => {
   const page = await openApp(browser);
-  const s = await page.evaluate(() => ({ sel: st.selCount, hist: H.a.length, tool: st.tool }));
+  const s = await page.evaluate(() => ({ sel: st.selCount, hist: HIST.a.length, tool: st.tool }));
   assert.ok(s.sel > 1000, 'pop-out is pre-selected');
   assert.equal(s.tool, 'select');
   assert.deepEqual(page.errors, []);
@@ -63,10 +63,10 @@ test('live wand: sensitivity re-runs the selection and keeps a single undo step'
   await page.click('#bClear');
   const box = await page.locator('#cv').boundingBox();
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.62);
-  const a = await page.evaluate(() => [st.selCount, H.a.length]);
+  const a = await page.evaluate(() => [st.selCount, HIST.a.length]);
   await page.evaluate(() => { const r = document.querySelector('#r_tol'); r.value = 60; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); });
   await page.waitForTimeout(200);
-  const b = await page.evaluate(() => [st.selCount, H.a.length]);
+  const b = await page.evaluate(() => [st.selCount, HIST.a.length]);
   assert.ok(b[0] > a[0], 'higher sensitivity selects more');
   assert.equal(b[1], a[1], 'the tweak replaced the history entry');
   await page.click('#bUndo');

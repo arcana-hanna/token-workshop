@@ -9,5 +9,5 @@ function setStrip(on){stripOn=on;$('#tableStrip').hidden=!on;$('.canvas-col').cl
 $('#mTable').onclick=()=>{closeMenu();setStrip(!stripOn);};
 
 /* grid cells are a tenth of the board width in pixels, set here so they stay square on the board and on the wide, short strip */
-{const col=$('.canvas-col'),board=$('#board'),sync=()=>{const w=board.clientWidth;if(w)col.style.setProperty('--cell',(w/10)+'px');};
- new ResizeObserver(sync).observe(board);sync();}
+{const col=$('.canvas-col'),boardEl=$('#board'),sync=()=>{const w=boardEl.clientWidth;if(w)col.style.setProperty('--cell',(w/10)+'px');};
+ new ResizeObserver(sync).observe(boardEl);sync();}

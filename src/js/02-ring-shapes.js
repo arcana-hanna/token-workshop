@@ -68,9 +68,9 @@ const PAT={
  braid:{name:'Braid',n:10,min:3,max:24,d:.6,cl:'Weaves',dl:'Wave height',acc:1,fn(k){const{ctx,c,R,w,ri,rm,n,d,col,acc}=k;
    annulus(ctx,c,()=>R,ri,acc);const A=w*(.14+.2*d),sw=w*.3,g=grad(ctx,c,R,col);
    const f1=t=>rm+A*Math.sin(n*t),f2=t=>rm-A*Math.sin(n*t);
-   const draw=(fn,t0,t1)=>{polarSeg(ctx,c,fn,t0,t1,t1-t0>6?900:60);ctx.lineCap='butt';ctx.lineWidth=sw*1.35;ctx.strokeStyle='rgba(0,0,0,.65)';ctx.stroke();ctx.lineWidth=sw;ctx.strokeStyle=g;ctx.stroke();};
-   draw(f1,0,TAU);draw(f2,0,TAU);
-   for(let j=0;j<n;j++){const t0=(-Math.PI/2+j*TAU)/n,t1=(Math.PI/2+j*TAU)/n;draw(f1,t0,t1);}
+   const drawSeg=(fn,t0,t1)=>{polarSeg(ctx,c,fn,t0,t1,t1-t0>6?900:60);ctx.lineCap='butt';ctx.lineWidth=sw*1.35;ctx.strokeStyle='rgba(0,0,0,.65)';ctx.stroke();ctx.lineWidth=sw;ctx.strokeStyle=g;ctx.stroke();};
+   drawSeg(f1,0,TAU);drawSeg(f2,0,TAU);
+   for(let j=0;j<n;j++){const t0=(-Math.PI/2+j*TAU)/n,t1=(Math.PI/2+j*TAU)/n;drawSeg(f1,t0,t1);}
    edges(k);}},
  moire:{name:'Moiré',n:9,min:2,max:30,d:.5,cl:'Waves',dl:'Wave height',xl:'Line width',xd:.06,xmin:2,xmax:16,acc:1,fn(k){const{ctx,c,R,w,ri,rm,n,d,col,acc,lw}=k;annulus(ctx,c,()=>R,ri,acc);
    const A=w*(.06+.2*d),lane=w*.2,tw=Math.max(1.2,w*lw);ctx.save();clipBand(ctx,c,R,ri);

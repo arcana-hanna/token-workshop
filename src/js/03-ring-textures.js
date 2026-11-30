@@ -31,12 +31,12 @@ function scratchPost(x,N,seed){let s=(seed*9301+49297)>>>0;const r=()=>{s=(Math.
 const TEXPOST={scratched:scratchPost};
 function texRequest(type,seed){const key=type+':'+seed;if(texCache.has(key))return texCache.get(key);
   if(texJobs.has(key))return null;
-  const N=512,cv=mk();cv.width=cv.height=N;const x=cv.getContext('2d'),id=x.createImageData(N,N);let py=0;
+  const N=512,noiseCv=mk();noiseCv.width=noiseCv.height=N;const x=noiseCv.getContext('2d'),id=x.createImageData(N,N);let py=0;
   texJobs.set(key,1);busy(1,'Generating texture…');
   const step=()=>{const t0=performance.now();while(py<N&&performance.now()-t0<9)texRow(type,seed,py++,id.data,N);
     if(py<N){setTimeout(step,0);return;}
     x.putImageData(id,0,0);if(TEXPOST[type])TEXPOST[type](x,N,seed);
-    texCache.set(key,cv);texJobs.delete(key);if(texCache.size>10)texCache.delete(texCache.keys().next().value);
+    texCache.set(key,noiseCv);texJobs.delete(key);if(texCache.size>10)texCache.delete(texCache.keys().next().value);
     ringVer++;busy(-1);draw();thumbsSoon(true);};
   setTimeout(step,0);return null;}
 /* The ring is expensive to draw but only changes when a ring setting, the size or the margin changes,
@@ -79,7 +79,7 @@ function drawRing(ctx,c,R,p){
     if(en)drawBolts(l,c,R,ri,p);
     else{const cell=2*R/p.texDens,E=R*1.45,i0=Math.floor((c-E-(c-R))/cell),i1=Math.ceil((c+E-(c-R))/cell);
       l.save();l.translate(c,c);l.rotate(p.texRot||0);l.translate(-c,-c);
-      for(let i=i0;i<i1;i++)for(let j=i0;j<i1;j++){const fx=((i%2)+2)%2,fy=((j%2)+2)%2;l.save();l.translate(c-R+(i+fx)*cell,c-R+(j+fy)*cell);l.scale(fx?-1:1,fy?-1:1);l.drawImage(TX,0,0,cell,cell);l.restore();}
+      for(let i=i0;i<i1;i++)for(let j=i0;j<i1;j++){const fracX=((i%2)+2)%2,fy=((j%2)+2)%2;l.save();l.translate(c-R+(i+fracX)*cell,c-R+(j+fy)*cell);l.scale(fracX?-1:1,fy?-1:1);l.drawImage(TX,0,0,cell,cell);l.restore();}
       l.restore();}
     l.globalCompositeOperation='destination-in';l.drawImage(O,0,0);l.globalCompositeOperation='destination-out';l.beginPath();l.arc(c,c,ri,0,TAU);l.fill();l.globalCompositeOperation='source-over';
     if(en){/* energy keeps your colour, even black: a contrasting halo (white for dark bolts, black for light ones) is drawn around it, and the ring colour is untouched */

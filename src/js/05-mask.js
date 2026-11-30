@@ -17,7 +17,7 @@ function maskChanged(){const m=st.mask,d=st.sdata,w=st.sw,h=st.sh,xs=[],ys=[];le
   st.softDirty=st.popDirty=st.selDirty=st.fitDirty=true;selStat();}
 function selStat(){const p=st.selCount/(st.sw*st.sh)*100;
   $('#selStat').textContent=st.selCount?'Selected: '+(p<1?'under 1':Math.round(p))+'% of the picture':'Nothing selected yet';}
-function sizeTo(cv,w,h){if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}return cv.getContext('2d');}
+function sizeTo(target,w,h){if(target.width!==w||target.height!==h){target.width=w;target.height=h;}return target.getContext('2d');}
 /* feather inward only. Hard-edged areas fade at their outline over at most r px, but never more than about 60% of the local
    half-thickness, so thin parts (an ear, a strand) stay solid in the middle and only their outermost pixel or two fade.
    Already soft (hair) pixels and their neighbours are left alone. Image borders are not edges. */
@@ -73,12 +73,12 @@ function wandSel(u,v){
   return sel;}
 function wandRun(){if(!wand)return;const sel=wandSel(wand.u,wand.v);if(!sel)return;const m=wand.base.slice(),add=wand.mode==='add';let ch=0;
   for(let i=0;i<m.length;i++)if(sel[i]&&(add?m[i]<255:m[i]>0)){m[i]=add?255:0;ch++;}
-  st.mask=m;maskChanged();const pct=ch/(st.sw*st.sh)*100,f=pct<.1?'under 0.1':pct<10?pct.toFixed(1):Math.round(pct);
+  st.mask=m;maskChanged();const selPct=ch/(st.sw*st.sh)*100,f=selPct<.1?'under 0.1':selPct<10?selPct.toFixed(1):Math.round(selPct);
   hud(ch?(add?'Added ':'Removed ')+f+'% of the picture · sensitivity '+st.tol:'Nothing new here. Raise the sensitivity or click elsewhere.',4000);draw();}
 function wandRetune(){if(!wand||wandRaf)return;wandRaf=requestAnimationFrame(()=>{wandRaf=0;wandRun();});}
-function wandCommit(){if(wand&&H.i===wand.hi){H.a[H.i]=snap();updHist();}else commit();}
+function wandCommit(){if(wand&&HIST.i===wand.hi){HIST.a[HIST.i]=snap();updHist();}else commit();}
 function wandDone(){if(!wand)return;cancelAnimationFrame(wandRaf);wandRaf=0;wandRun();wandCommit();}
-function wandStart(u,v,mode){const B=bounds();if(u<B.x0||v<B.y0||u>=B.x1||v>=B.y1)return;wand={u,v,mode,base:st.mask,hi:-1};wandRun();commit(true);wand.hi=H.i;}
+function wandStart(u,v,mode){const B=bounds();if(u<B.x0||v<B.y0||u>=B.x1||v>=B.y1)return;wand={u,v,mode,base:st.mask,hi:-1};wandRun();commit(true);wand.hi=HIST.i;}
 function morph(grow,n){const w=st.sw,h=st.sh;let m=st.mask;for(let it=0;it<(n||1);it++){const o=new Uint8Array(m.length);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;
     const l=x>0?m[i-1]:grow?0:255,r=x<w-1?m[i+1]:grow?0:255,u=y>0?m[i-w]:grow?0:255,dn=y<h-1?m[i+w]:grow?0:255;
@@ -108,7 +108,9 @@ function subjectFromBg(bg,w,h,keepFrac,minAbs){const W=st.sw,H=st.sh,N=w*h,stack
    Every pixel gets an opacity from how far its colour is from the (locally estimated) background, so strands, glows and gaps
    between curls resolve per pixel. Enclosed whites inside thick shapes (eyes) are kept, specks of paper dirt are dropped.
    Returns an opacity mask (0-255) and the background colour, or null when the background is not plain. */
-function autoUniform(){
+/* Written as a generator so the work can be paused between its phases (each `yield;` is a safe pause point): autoUniform() runs it straight through,
+   autoUniformAsync() lets the browser paint and handle clicks between phases. */
+function* autoUniformSteps(){
   const W=st.sw,H=st.sh,k=Math.min(1,1200/Math.max(W,H)),w=Math.max(8,Math.round(W*k)),h=Math.max(8,Math.round(H*k)),N=w*h;
   const sc=mk();sc.width=w;sc.height=h;const sx=sc.getContext('2d',{willReadFrequently:true});sx.imageSmoothingQuality='high';sx.drawImage(st.src,0,0,w,h);
   const d=sx.getImageData(0,0,w,h).data;let tr=0;for(let i=0;i<N;i++)if(d[i*4+3]<16)tr++;if(tr>N*.03)return null;
@@ -128,7 +130,7 @@ function autoUniform(){
     for(let cy=0;cy<ch;cy++)for(let cx=0;cx<cw;cx++){let a=0,b=0,c2=0,n=0;
       for(let yy=Math.max(0,cy-R);yy<=Math.min(ch-1,cy+R);yy++)for(let xx=Math.max(0,cx-R);xx<=Math.min(cw-1,cx+R);xx++){const q=yy*cw+xx;a+=sum[q*3];b+=sum[q*3+1];c2+=sum[q*3+2];n+=cnt[q];}
       const o=(cy*cw+cx)*3;if(n>20){nf[o]=a/n;nf[o+1]=b/n;nf[o+2]=c2/n;}else{nf[o]=fld[o];nf[o+1]=fld[o+1];nf[o+2]=fld[o+2];}}
-    fld.set(nf);}
+    fld.set(nf);yield;}
   const dt=(on)=>{const D=new Float32Array(N);for(let i=0;i<N;i++)D[i]=on[i]?0:1e9;
       for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;let v=D[i];if(!v)continue;if(x>0)v=Math.min(v,D[i-1]+1);if(y>0){v=Math.min(v,D[i-w]+1);if(x>0)v=Math.min(v,D[i-w-1]+1.414);if(x<w-1)v=Math.min(v,D[i-w+1]+1.414);}D[i]=v;}
       for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){const i=y*w+x;let v=D[i];if(!v)continue;if(x<w-1)v=Math.min(v,D[i+1]+1);if(y<h-1){v=Math.min(v,D[i+w]+1);if(x<w-1)v=Math.min(v,D[i+w+1]+1.414);if(x>0)v=Math.min(v,D[i+w-1]+1.414);}D[i]=v;}
@@ -140,6 +142,7 @@ function autoUniform(){
     /* smallest opacity for which the unmixed foreground is still a valid colour */
     const lo=(c,b)=>c>=b?(c-b)/(255.01-b):(b-c)/(b+.01),amin=Math.max(lo(C0,B0),lo(C1,B1),lo(C2,B2));
     al[i]=dd<TOL?0:Math.max(key,amin*.9);}
+  yield;
   /* wide, faint areas (veils, glows) carry paper grain as flicker: smooth them, but never thin strands */
   {const low=new Uint8Array(N),t1=new Uint8Array(N),t2=new Uint8Array(N),SR=2;
    for(let i=0;i<N;i++)low[i]=al[i]>.04&&al[i]<.7?1:0;
@@ -150,12 +153,14 @@ function autoUniform(){
    const sm=new Float32Array(al);
    for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const i=y*w+x;if(!t2[i])continue;let s2=0;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)s2+=al[i+dy*w+dx];sm[i]=s2/25;}
    al.set(sm);}
+  yield;
   /* drop isolated specks (paper dirt) */
   const lab=new Uint8Array(N),stack=new Int32Array(N),minS=Math.max(14,Math.round(N*.00003));
   for(let s0=0;s0<N;s0++){if(lab[s0]||al[s0]<.1)continue;let sp=0;const list=[];stack[sp++]=s0;lab[s0]=1;
     while(sp){const i=stack[--sp],x=i%w,y=(i/w)|0;list.push(i);
       for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=w||yy>=h)continue;const q=yy*w+xx;if(!lab[q]&&al[q]>=.1){lab[q]=1;stack[sp++]=q;}}}
     if(list.length<minS)for(const i of list)al[i]=0;}
+  yield;
   /* isolated weak patches (paper stains, wood highlights) never touch solid subject: drop them */
   {const ll=new Uint8Array(N),stk=new Int32Array(N);let comps=[];
    for(let s0=0;s0<N;s0++){if(ll[s0]||al[s0]<.1)continue;let sp=0,solid=0;const list=[];stk[sp++]=s0;ll[s0]=1;
@@ -164,6 +169,7 @@ function autoUniform(){
      comps.push({list,solid});}
    let big=0;for(const c of comps)if(c.solid>big)big=c.solid;
    for(const c of comps)if(c.solid<Math.max(12,big*.02))for(const i of c.list)al[i]=0;}
+  yield;
   /* dark backdrops: parts of the subject (shadows, black hair) are as dark as the background, so colour alone cannot tell them apart.
      Use the shape instead: close the solid core into one silhouette and fill it. Strands outside it keep their per-pixel opacity. */
   if(darkBg){
@@ -179,6 +185,7 @@ function autoUniform(){
     const ins=new Uint8Array(N);for(let i=0;i<N;i++){ins[i]=out2[i]?0:1;}
     const d3=dt(ins),RS=Math.round(RC*.6);
     for(let i=0;i<N;i++){if(ins[i])al[i]=1;else if(d3[i]>RS)al[i]=0;}}
+  yield;
   /* solid interior: pale skin and silver highlights are close to the paper colour, but far from the open background they are subject.
      Opacity is only resolved near background that connects to the picture border. */
   {const open=new Uint8Array(N),st2=new Int32Array(N);let sp=0;
@@ -199,6 +206,7 @@ function autoUniform(){
        for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=w||yy>=h)continue;const q=yy*w+xx;
          if(open[q])so++;else if(al[q]>=.95)sd++;else if(!lab[q]&&al[q]>=.05){lab[q]=1;st2[sp2++]=q;}}}
      if((so===0||list.length>=big2)&&sd>=so*2.5)for(const i of list)al[i]=1;}}
+  yield;
   /* enclosed light areas surrounded by thick shapes (eye whites, teeth) belong to the subject; gaps between thin strands do not */
   const fgb=new Uint8Array(N),er=new Uint8Array(N),thick=new Uint8Array(N),TR=3;
   for(let i=0;i<N;i++)fgb[i]=al[i]>=.6?1:0;
@@ -219,16 +227,20 @@ function autoUniform(){
       for(const i of list){const x=i%w-x0,y=((i/w)|0)-y0;if(x<rmin[y])rmin[y]=x;if(x>rmax[y])rmax[y]=x;if(y<cmin[x])cmin[x]=y;if(y>cmax[x])cmax[x]=y;}
       let fa=0;for(let y=0;y<bh;y++)for(let x=0;x<bw;x++)if(x>=rmin[y]&&x<=rmax[y]&&y>=cmin[x]&&y<=cmax[x])fa++;
       if(fa/(bw*bh)>=.5&&list.length/fa>=.4){for(let y=0;y<bh;y++)for(let x=0;x<bw;x++)if(x>=rmin[y]&&x<=rmax[y]&&y>=cmin[x]&&y<=cmax[x]&&al[(y+y0)*w+x+x0]<.5)al[(y+y0)*w+x+x0]=1;}}}
+  yield;
   /* shrink or grow the edge by whole picture pixels, like shrinking a wand selection */
   if(st.autoShrink){const n=Math.abs(st.autoShrink)*k,sub=new Uint8Array(N);
     if(st.autoShrink>0){for(let i=0;i<N;i++)sub[i]=al[i]<.5?1:0;const dd=dt(sub);for(let i=0;i<N;i++)if(al[i]>0&&dd[i]<n)al[i]*=Math.max(0,(dd[i]-.5)/n);}
     else{for(let i=0;i<N;i++)sub[i]=al[i]>=.5?1:0;const dd=dt(sub);for(let i=0;i<N;i++)if(dd[i]>0&&dd[i]<=n)al[i]=Math.max(al[i],1-(dd[i]-.5)/n);}}
+  yield;
   let tot=0;for(let i=0;i<N;i++)if(al[i]>=.5)tot++;if(tot<N*.01||tot>N*.93)return null;
   const big=mk();big.width=W;big.height=H;let mask=new Uint8Array(W*H);
   if(k<1){const sc2=mk();sc2.width=w;sc2.height=h;const x2=sc2.getContext('2d'),id=x2.createImageData(w,h);for(let i=0;i<N;i++)id.data[i*4+3]=Math.round(al[i]*255);x2.putImageData(id,0,0);
     const bx=big.getContext('2d',{willReadFrequently:true});bx.imageSmoothingEnabled=true;bx.imageSmoothingQuality='high';bx.drawImage(sc2,0,0,W,H);const bd=bx.getImageData(0,0,W,H).data;for(let i=0;i<mask.length;i++)mask[i]=bd[i*4+3]<10?0:bd[i*4+3];}
   else for(let i=0;i<N;i++){const v=Math.round(al[i]*255);mask[i]=v<10?0:v;}
   return{mask,bg:rgbToHex(g)};}
+function autoUniform(){const g=autoUniformSteps();let r=g.next();while(!r.done)r=g.next();return r.value;}
+async function autoUniformAsync(){const g=autoUniformSteps();let r=g.next();while(!r.done){await nap();r=g.next();}return r.value;}
 function autoSubject(){
   const W=st.sw,H=st.sh,k=Math.min(1,360/Math.max(W,H)),w=Math.max(8,Math.round(W*k)),h=Math.max(8,Math.round(H*k)),N=w*h;
   const sc=mk();sc.width=w;sc.height=h;const sx=sc.getContext('2d',{willReadFrequently:true});sx.imageSmoothingQuality='high';sx.drawImage(st.src,0,0,w,h);
@@ -250,13 +262,18 @@ function autoSubject(){
   return subjectFromBg(bg,w,h,.12,0);}
 /* Auto sensitivity and Shrink/grow sliders: run Auto again with the new values (this replaces the current selection) */
 let autoHi=-1;
-function autoLive(){if(!st.src)return;let soft=null;try{soft=autoUniform();}catch(e){}
+let autoTok=0,autoFlight=0;   /* autoTok: only the newest run may apply its result; autoFlight: runs still in progress */
+function autoLive(){if(!st.src)return;autoTok++;let soft=null;try{soft=autoUniform();}catch(e){}autoApply(soft);}
+/* same result, but paused between phases so the page stays responsive while you drag a slider */
+async function autoLiveAsync(){if(!st.src)return;const t=++autoTok,src=st.src;autoFlight++;let soft=null;try{soft=await autoUniformAsync();}catch(e){}finally{autoFlight--;}
+  if(t!==autoTok||st.src!==src)return;autoApply(soft);}
+function autoApply(soft){
   if(!soft){toast('These sliders work when the picture has a fairly plain background.');return;}
   const m=soft.mask;if(!autoFixOn())for(let i=0;i<m.length;i++)m[i]=m[i]>=128?255:0;
   st.mask=m;if(autoFixOn()){st.bgC=soft.bg;st.bgAuto=true;st.defr=1;}eSess=null;maskChanged();st.popDirty=true;syncUI();draw();}
 /* always the full-quality result, so what you see is what you get: it runs shortly after you stop moving the slider, with a progress indicator */
 let autoTimer=0;
-function autoRetune(){clearTimeout(autoTimer);autoTimer=setTimeout(()=>{autoTimer=0;busy(1,'Updating…');setTimeout(()=>{try{autoLive();}finally{busy(-1);}},20);},260);}
-function autoCommit(){if(autoTimer){clearTimeout(autoTimer);autoTimer=0;busy(1,'Updating…');try{autoLive();}finally{busy(-1);}}
-  if(H.i===autoHi){H.a[H.i]=snap();updHist();}else{commit();autoHi=H.i;}}
+function autoRetune(){clearTimeout(autoTimer);autoTimer=setTimeout(()=>{autoTimer=0;busy(1,'Updating…');setTimeout(async()=>{try{await autoLiveAsync();}finally{busy(-1);}},20);},260);}
+function autoCommit(){const pending=autoTimer||autoFlight;if(autoTimer){clearTimeout(autoTimer);autoTimer=0;}if(pending){busy(1,'Updating…');try{autoLive();}finally{busy(-1);}}
+  if(HIST.i===autoHi){HIST.a[HIST.i]=snap();updHist();}else{commit();autoHi=HIST.i;}}
 

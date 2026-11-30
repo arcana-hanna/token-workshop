@@ -1,10 +1,10 @@
 /* ---------- tabs ---------- */
 const TABS=['image','popout','ring','export'];let tab='image';
 function setTab(name,focus){tab=name;$('#toast').classList.remove('on');document.body.dataset.step=name;TABS.forEach(t=>{const sel=t===name;$('#t-'+t).setAttribute('aria-selected',String(sel));$('#t-'+t).tabIndex=sel?0:-1;$('#p-'+t).hidden=!sel;});
-  if(name!=='popout'&&typeof sgClose==='function')sgClose();
+  if(name!=='popout')sgClose();
   stepTool();rove();
   if(name==='popout'&&st.sgPending&&!st.selCount&&st.src){st.sgPending=false;setTimeout(()=>{if(tab==='popout'&&!st.selCount)runSuggest();},80);}
-  if(typeof showTip==='function'){showTip();updProgress();}
+  showTip();updProgress();
   if(focus)$('#t-'+name).focus();
   if(name==='ring'&&thumbsStale)thumbsNow();if(name==='export'){updExport();miniSoon(true);}
   if(!DESKTOP.matches)scrollTo({top:0});else $('.inspector').scrollTop=0;}
@@ -17,16 +17,16 @@ $$('[data-next]').forEach(b=>b.onclick=()=>setTab(b.dataset.next));
 /* ---------- export ---------- */
 /* st.exportWhat: token | ring | pop | layers.  st.exportFmt: png | webp */
 const FMT={png:{type:'image/png',ext:'png'},webp:{type:'image/webp',ext:'webp'}};
-function zipStore(files){const enc=new TextEncoder(),d=new Date(),dt=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate(),tm=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),parts=[],cd=[];let off=0;
+function zipStore(files){const enc=new TextEncoder(),d=new Date(),dt=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate(),tm=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),parts=[],cd=[];let zipPos=0;
   for(const f of files){const nm=enc.encode(f.name),crc=crc32(f.bytes),lh=new DataView(new ArrayBuffer(30));
     lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(8,0,true);lh.setUint16(10,tm,true);lh.setUint16(12,dt,true);
     lh.setUint32(14,crc,true);lh.setUint32(18,f.bytes.length,true);lh.setUint32(22,f.bytes.length,true);lh.setUint16(26,nm.length,true);lh.setUint16(28,0,true);
     parts.push(new Uint8Array(lh.buffer),nm,f.bytes);
     const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(10,0,true);ch.setUint16(12,tm,true);ch.setUint16(14,dt,true);
-    ch.setUint32(16,crc,true);ch.setUint32(20,f.bytes.length,true);ch.setUint32(24,f.bytes.length,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,off,true);
-    cd.push(new Uint8Array(ch.buffer),nm);off+=30+nm.length+f.bytes.length;}
+    ch.setUint32(16,crc,true);ch.setUint32(20,f.bytes.length,true);ch.setUint32(24,f.bytes.length,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,zipPos,true);
+    cd.push(new Uint8Array(ch.buffer),nm);zipPos+=30+nm.length+f.bytes.length;}
   let cds=0;for(const p of cd)cds+=p.length;
-  const end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cds,true);end.setUint32(16,off,true);
+  const end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cds,true);end.setUint32(16,zipPos,true);
   return new Blob([...parts,...cd,new Uint8Array(end.buffer)],{type:'application/zip'});}
 /* one rendered image: the whole token or a single layer, as PNG or WebP (falls back to PNG where WebP is unavailable) */
 async function renderImage(layer,fmt,embed){const S=st.exportSize,c=mk();c.width=c.height=S;
@@ -41,9 +41,7 @@ async function renderImage(layer,fmt,embed){const S=st.exportSize,c=mk();c.width
   out.set(bytes);out.set([0x54,0x4b,0x57,0x53],bytes.length);dv.setUint32(bytes.length+4,pl.length,true);out.set(pl,bytes.length+8);dv.setUint32(4,out.length-8,true);
   return{blob:new Blob([out],{type:'image/webp'}),ext};}
 const exportBase=()=>($('#fname').value||'').trim().replace(/[\\/:*?"<>|]+/g,'').replace(/\.(png|webp|zip)$/i,'')||'token';
-async function saveBlob(blob,name){let dl=null;try{dl=window.claude&&window.claude.use?await window.claude.use('downloads'):null;}catch(e){}
-  if(dl){try{await dl.save({filename:name,data:blob});toast('Saved '+name);return;}catch(e){if(e&&e.code==='declined')return;}}
-  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);toast('Downloading '+name);}
+function saveBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);toast('Downloading '+name);}
 async function exportFile(){const what=st.exportWhat,base=exportBase(),fmt=st.exportFmt,embed=st.embedOn;
   if(what==='token'){const r=await renderImage(undefined,fmt,embed);return{blob:r.blob,name:base+'.'+r.ext};}
   if(what==='ring'||what==='pop'){const r=await renderImage(what,fmt,false);return{blob:r.blob,name:base+(what==='ring'?'-ring.':'-popout.')+r.ext};}

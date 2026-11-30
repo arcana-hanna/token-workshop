@@ -62,3 +62,60 @@ test('switching tool or step drops an unfinished outline', async () => {
   const c = await page.evaluate(() => window.__toClient(320, 120)); await page.mouse.move(c.x, c.y); await page.mouse.down(); await page.mouse.up();
   assert.ok(await page.evaluate(() => !!st.mag)); await page.evaluate(() => setTool('brush')); assert.equal(await page.evaluate(() => st.mag), null);
 });
+
+/* a light picture with one strong straight edge (dark on the right, at x = 380): the "distractor" the lasso used to jump onto */
+const WALL = `(() => { const W = 640, c = document.createElement('canvas'); c.width = c.height = W; const x = c.getContext('2d');
+  x.fillStyle = '#e8e2d4'; x.fillRect(0, 0, W, W); let z = 5; const r = () => (z = (z * 1664525 + 1013904223) >>> 0) / 4294967296;
+  for (let i = 0; i < 300; i++) { x.fillStyle = 'rgba(120,110,90,.05)'; x.fillRect(r() * W, r() * W, 20, 4); }
+  x.fillStyle = '#20263a'; x.fillRect(380, 0, W, W); return c; })()`;
+/* drag a rectangle (left, top, right, bottom in picture pixels) with the magnetic lasso and report where the selection ends on row 300 */
+async function dragBox(page, l, t, r, b) {
+  await page.evaluate((src) => { loadCanvas(eval(src), 'wall'); st.sgPending = false; setTab('popout'); clearSel(); commit(); setTool('magnet'); window.__toClient = (u, v) => {
+    const g = geom(cv.width, effPad()), S = cv.width, dx = (u - st.sw / 2) * g.sc * st.flip, dy = (v - st.sh / 2) * g.sc, co = Math.cos(st.rot), si = Math.sin(st.rot);
+    const tx = g.tx + dx * co - dy * si, ty = g.ty + dx * si + dy * co, rc = cv.getBoundingClientRect(), k = cv.width / rc.width;
+    return { x: rc.left + (tx * st.vz + st.vx * S) / k, y: rc.top + (ty * st.vz + st.vy * S) / k }; }; }, WALL);
+  const P = []; const side = (x0, y0, x1, y1) => { for (let i = 0; i < 40; i++) P.push([x0 + (x1 - x0) * i / 40, y0 + (y1 - y0) * i / 40]); };
+  side(l, t, r, t); side(r, t, r, b); side(r, b, l, b); side(l, b, l, t); P.push([l, t]);
+  const c = await page.evaluate((Q) => Q.map(([u, v]) => window.__toClient(u, v)), P);
+  await page.mouse.move(c[0].x, c[0].y); await page.mouse.down(); for (const p of c.slice(1)) await page.mouse.move(p.x, p.y, { steps: 2 }); await page.mouse.up();
+  return page.evaluate(() => { const W = st.sw; let right = -1, n = 0; for (let x = 0; x < W; x++) if (st.mask[300 * W + x] >= 128) right = x; for (let i = 0; i < st.mask.length; i++) if (st.mask[i] >= 128) n++; return { right, n }; });
+}
+
+test('lasso does not jump onto a strong edge that is far from the cursor', async () => {
+  const page = await openApp(browser); await page.evaluate(() => { loadCanvas(document.createElement('canvas'), 'x'); });
+  await page.evaluate((src) => { loadCanvas(eval(src), 'wall'); setTab('popout'); setTool('magnet'); }, WALL);
+  const reach = await page.evaluate(() => magScale().reach);
+  const gap = Math.round(reach * 3);   // clearly beyond the reach
+  const res = await dragBox(page, 120, 150, 380 - gap, 450);
+  assert.ok(Math.abs(res.right - (380 - gap)) <= 4, `right side at ${res.right}, drawn at ${380 - gap} (edge at 380, reach ${reach})`);
+  const want = (380 - gap - 120) * 300;
+  assert.ok(Math.abs(res.n - want) / want < .06, `area ${res.n} vs drawn ${want}`);
+  assert.deepEqual(page.errors, []);
+});
+
+test('lasso still snaps onto a clear edge the cursor is right next to', async () => {
+  const page = await openApp(browser);
+  await page.evaluate((src) => { loadCanvas(eval(src), 'wall'); setTab('popout'); setTool('magnet'); }, WALL);
+  const snap = await page.evaluate(() => magScale().snap);
+  const res = await dragBox(page, 120, 150, 380 - Math.max(1, Math.floor(snap / 2)), 450);
+  assert.ok(res.right >= 378 && res.right <= 380, `selection ends at ${res.right}, edge at 380`);
+});
+
+test('click mode: points next to a strong edge are not pulled onto it, and moving the mouse stays fast', async () => {
+  const page = await openApp(browser);
+  await page.evaluate((src) => { loadCanvas(eval(src), 'wall'); st.sgPending = false; setTab('popout'); clearSel(); commit(); setTool('magnet'); window.__toClient = (u, v) => {
+    const g = geom(cv.width, effPad()), S = cv.width, dx = (u - st.sw / 2) * g.sc * st.flip, dy = (v - st.sh / 2) * g.sc, co = Math.cos(st.rot), si = Math.sin(st.rot);
+    const tx = g.tx + dx * co - dy * si, ty = g.ty + dx * si + dy * co, rc = cv.getBoundingClientRect(), k = cv.width / rc.width;
+    return { x: rc.left + (tx * st.vz + st.vx * S) / k, y: rc.top + (ty * st.vz + st.vy * S) / k }; }; }, WALL);
+  const reach = await page.evaluate(() => magScale().reach), r = 380 - Math.round(reach * 3);
+  const corners = await page.evaluate(([r]) => [[120, 150], [r, 150], [r, 450], [120, 450]].map(([u, v]) => window.__toClient(u, v)), [r]);
+  for (const p of corners) { await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.up(); }
+  const t0 = Date.now(); for (let i = 0; i < 20; i++) await page.mouse.move(corners[3].x + i, corners[3].y - i * 3);
+  const ms = (Date.now() - t0) / 20;
+  await page.click('#magDone');
+  const res = await page.evaluate(() => { const W = st.sw; let right = -1, n = 0; for (let x = 0; x < W; x++) if (st.mask[300 * W + x] >= 128) right = x; for (let i = 0; i < st.mask.length; i++) if (st.mask[i] >= 128) n++; return { right, n }; });
+  assert.ok(Math.abs(res.right - r) <= 4, `right side at ${res.right}, clicked at ${r}`);
+  const want = (r - 120) * 300; assert.ok(Math.abs(res.n - want) / want < .06, `area ${res.n} vs ${want}`);
+  assert.ok(ms < 60, `mouse move takes ${ms} ms`);
+  assert.deepEqual(page.errors, []);
+});

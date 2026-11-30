@@ -1,5 +1,5 @@
 /* ---------- Guided and Studio modes, Fine-tune drawers, edge styles, Hide a side, tips, progress, Find ---------- */
-st.studio=window.TW_STUDIO===true;   /* always Guided; tests preset the all-visible layout through window.TW_STUDIO */
+st.studio=new URLSearchParams(location.search).has('studio');   /* Guided by default. Open the page with ?studio at the end of the address for the all-visible Studio layout (there is no button for it) */
 const TOOL_NAMES={select:['Click','Select'],brush:['Paint','Brush'],magnet:['Trace','Magnet']};
 function applyMode(){document.body.classList.toggle('simple',!st.studio);
   for(const[k,v]of Object.entries(TOOL_NAMES)){const s=$('.tbtn[data-tool='+k+'] span');if(s)s.textContent=st.studio?v[1]:v[0];}
@@ -17,7 +17,7 @@ $$('.fineBtn').forEach(b=>b.onclick=()=>{fineOpen[b.dataset.fine]=fineOpen[b.dat
 /* Edge style: three presets that set feather and halo removal together */
 const EDGE_STYLES={crisp:{feather:.5,defr:1},natural:{feather:2,defr:.5},soft:{feather:4,defr:.8}};
 const edgeNow=()=>Object.keys(EDGE_STYLES).find(k=>Math.abs(EDGE_STYLES[k].feather-st.feather)<.01&&Math.abs(EDGE_STYLES[k].defr-st.defr)<.02)||'';
-bindSeg($('#edgeSeg'),edgeNow,v=>{if(!st.src)return;Object.assign(st,EDGE_STYLES[v]);fx('defr');st.softDirty=st.popDirty=st.fitDirty=true;SLI.feather.sync();SLI.defr.sync();lab('Edge style: '+v);draw();commit();});
+bindSeg($('#edgeSeg'),edgeNow,v=>{if(!st.src)return;Object.assign(st,EDGE_STYLES[v]);fx('defr');st.softDirty=st.popDirty=st.fitDirty=true;SLI.feather.sync();SLI.defr.sync();stepLabel('Edge style: '+v);draw();commit();});
 /* Hide a side */
 $$('#hideSeg button').forEach(b=>b.addEventListener('click',()=>{if(st.src)setHideSide(b.dataset.v);}));
 syncers.push(syncHide);

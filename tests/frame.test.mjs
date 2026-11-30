@@ -38,7 +38,7 @@ test('fit buttons: scale down and push bring the pop-out inside a ring-sized fra
 test('image frame: drawn only when zoomed out, toggle in More menu, red when exceeded', async () => {
   const page = await openApp(browser, { step: 'popout' });
   const r = await page.evaluate(async () => {
-    const edge = () => { const S = cv.width, x = cx.getImageData(0, 0, S, S).data, px = Math.round(st.vx * S), py = Math.round(S * .5), i = (py * S + px) * 4; return [x[i], x[i + 1], x[i + 2]]; };
+    const edge = () => { const S = cv.width, x = viewCtx.getImageData(0, 0, S, S).data, px = Math.round(st.vx * S), py = Math.round(S * .5), i = (py * S + px) * 4; return [x[i], x[i + 1], x[i + 2]]; };
     st.vz = .5; clampView(); st.showFrame = true; frame(); const on = edge();
     document.querySelector('#bMore').click(); const item = document.querySelector('#mFrame'); const label = item.textContent, was = item.getAttribute('aria-checked');
     item.click(); const off = st.showFrame; frame(); return { on, off, label, was };

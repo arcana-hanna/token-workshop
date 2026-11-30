@@ -8,7 +8,7 @@ function loadCanvas(full,info){
   st.pal=extractPalette(s);renderPalette();
   Object.assign(st,ADJ_DEFAULT,HIDE_DEF,{ix:0,iy:0,zoom:1,rot:0,flip:1,snapPad:true,vz:1,vx:0,vy:0,eReach:edgeReachDefault(),gap:0,autoSens:50,autoShrink:0});eSess=null;wand=null;clampView();
   $('#srcInfo').textContent=info;
-  H.a=[];H.i=-1;st.log=[];st.lab=null;updHist();if(typeof sgClose==='function')sgClose();}
+  HIST.a=[];HIST.i=-1;st.log=[];st.lab=null;updHist();sgClose();}
 function loadFile(f){
   if(f.size>LIMITS.file)return toast('That file is too large (limit about 120 MB).');
   busy(1,'Loading image…');const url=URL.createObjectURL(f),im=new Image();
@@ -23,6 +23,13 @@ function loadFile(f){
     st.popOn=true;syncUI();commit();draw();busy(-1);dismissCoach(true);setTab('image');
     st.sgPending=true;};
   im.onerror=()=>{busy(-1);toast('Could not read that image.');};im.src=url;}
+/* A point inside the sample picture's hat, so the first view already shows a pop-out. It belongs to the art drawn below. */
+const SAMPLE_HAT={x:420,y:250};
+function loadSample(){
+  loadCanvas(sampleArt(),'Sample art. Use Open, drop an image on the preview, or paste one with Ctrl/⌘+V.');
+  Object.assign(st,START_VIEW);
+  const sel=wandSel(SAMPLE_HAT.x,SAMPLE_HAT.y),m=new Uint8Array(st.mask.length);for(let i=0;i<m.length;i++)if(sel[i])m[i]=255;
+  st.mask=m;maskChanged();}
 function sampleArt(){
   const c=mk();c.width=c.height=800;const x=c.getContext('2d');
   const bg=x.createLinearGradient(0,0,0,800);bg.addColorStop(0,'#1e1b4b');bg.addColorStop(.6,'#7a3f7a');bg.addColorStop(1,'#f59e6b');x.fillStyle=bg;x.fillRect(0,0,800,800);

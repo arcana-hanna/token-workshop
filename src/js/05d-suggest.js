@@ -42,7 +42,7 @@ function sgSoft(b,w,h){const N=w*h,t=new Float32Array(N),o=new Float32Array(N);
   return o;}
 
 /* Idea 1: plain background (paper, studio): per-pixel difference from the estimated background, soft strands */
-function sgMatte(){let r=null;try{r=autoUniform();}catch(e){}if(!r)return null;r.mask.bg=r.bg;return r.mask;}
+async function sgMatte(){let r=null;try{r=await autoUniformAsync();}catch(e){}if(!r)return null;r.mask.bg=r.bg;return r.mask;}
 
 /* Idea 2: connected background: grow the background in from the picture border while neighbouring colours stay alike */
 function sgFlood(){let r=null;try{r=autoSubject();}catch(e){}return r;}
@@ -96,7 +96,7 @@ function sgEdges(I,opt={}){const{w,h,N,cx,cy,ri,R}=I,rad=opt.rad,sc=opt.colour?s
 
 /* "Pop-out only": keep the part of a whole-subject mask that can show around the ring, and let the lower body vanish behind the border.
    Everything below a line a little under the ring centre is dropped, except hair-like thin parts are kept by the caller's choice (not here). */
-function sgTop(m,I){const{W,H,k,cy,R}=I,lim=Math.round((cy+R*.3)/k),o=new Uint8Array(m.length);
+function sgTop(m,I,cut=.3){const{W,H,k,cy,R}=I,lim=Math.max(1,Math.round((cy+R*cut)/k)),o=new Uint8Array(m.length);
   for(let y=0;y<Math.min(H,lim);y++)o.set(m.subarray(y*W,y*W+W),y*W);
   /* a short soft fade instead of a hard cut */
   const f=Math.max(2,Math.round(R*.06/k));for(let y=Math.max(0,lim-f);y<lim;y++){const a=(lim-y)/f;for(let x=0;x<W;x++)o[y*W+x]=Math.round(o[y*W+x]*a);}
@@ -104,8 +104,7 @@ function sgTop(m,I){const{W,H,k,cy,R}=I,lim=Math.round((cy+R*.3)/k),o=new Uint8A
 
 /* How plausible is a candidate? No picture of the answer exists, so look at what a good pop-out looks like:
    it follows real outlines, covers the ring centre, never runs off the picture border, and takes only a small share of the ring band. */
-function sgFeatures(m,I){const{W,H,w,h,N,k,cx,cy,R,ri}=I,gr=sgGrad(I),b=new Uint8Array(N);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++)b[y*w+x]=m[Math.min(H-1,Math.floor(y/k))*W+Math.min(W-1,Math.floor(x/k))]>=128?1:0;
+function sgFeatures(m,I,bits){const{w,h,N,cx,cy,R,ri}=I,gr=sgGrad(I),b=bits||sgBits(m,I);
   let area=0,cen=0,cenN=0,bor=0,borN=0,band=0,bandN=0,bs=0,bn=0,out=0;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,v=b[i],r=Math.hypot(x-cx,y-cy);area+=v;
     if(r<ri*.5){cenN++;cen+=v;}if(x<2||y<2||x>=w-2||y>=h-2){borN++;bor+=v;}
@@ -116,7 +115,8 @@ function sgPlausible(f,whole){let s=f.edge*3;
   if(f.centre<.85)s-=(.85-f.centre)*4;
   s-=f.border*6;
   if(f.area>.6)s-=(f.area-.6)*4;
-  if(!whole){s-=2.5*Math.max(0,f.out-.05);if(f.band>.4)s-=(f.band-.4)*3;if(f.band<.02)s-=(.02-f.band)*25;}
+  if(whole)s-=.4*Math.max(0,f.out-5);   /* a whole figure that spreads far beyond the ring is a mistake */
+  if(!whole){s-=1.2*Math.max(0,f.out-.05);if(f.band>.4)s-=(f.band-.4)*3;if(f.band<.02)s-=(.02-f.band)*25;}
   return s;}
 /* all methods, as {id,name,kind,mask}; "pop-out" candidates keep only what can show around the ring, "whole" ones select the whole figure */
 const SG_METHODS=[
@@ -126,19 +126,16 @@ const SG_METHODS=[
   {id:'edgesC',name:'Outlines and colours',whole:I=>sgEdges(I,{colour:1})},
   {id:'colour',name:'Colour match',whole:I=>sgColours(I)},
   {id:'flood',name:'Connected background',whole:()=>sgFlood()},
-  {id:'matte',name:'Plain background',whole:()=>sgMatte()}];
-function sgCandidates(){const I=sgInput(),out=[];
-  for(const M of SG_METHODS){let m=null;try{m=(M.whole||M.pop)(I);}catch(e){}if(!m)continue;
-    if(!m.bg&&window.SG_SNAP!==false){try{m=sgSnap(m);}catch(e){}}
+  {id:'matte',name:'Plain background',whole:()=>sgMatte()},
+  {id:'grow',name:'Grow from the centre',whole:I=>sgGrow(I,0)},
+  {id:'growW',name:'Grow wider',whole:I=>sgGrow(I,1)},
+  {id:'split',name:'Light and dark',whole:I=>sgSplit(I)},
+  {id:'unlike',name:'Unlike the border',whole:I=>sgUnlike(I)}];
+/* Async on purpose: each method is one block of work, so the browser gets a turn between them (and inside sgSnap) and the busy pill can animate. */
+async function sgCandidates(){const I=sgInput(),out=[],tick=sliceTimer();
+  for(const M of SG_METHODS){await nap();let m=null;try{m=await (M.whole||M.pop)(I);}catch(e){}if(!m)continue;
+    if(!m.bg){try{m=await sgSnap(m);}catch(e){}}
     if(M.whole){out.push({id:M.id,name:M.name,kind:'whole',mask:m});const t=sgTop(m,I);out.push({id:M.id+'-top',name:M.name,kind:'pop',mask:t});}
     else out.push({id:M.id,name:M.name,kind:'pop',mask:m});}
-  for(const c of out){c.feat=sgFeatures(c.mask,I);c.score=sgPlausible(c.feat,c.kind==='whole');}
+  for(const c of out){await tick();c.bits=sgBits(c.mask,I);c.feat=sgFeatures(c.mask,I,c.bits);c.score=sgPlausible(c.feat,c.kind==='whole');}
   return{I,cands:out};}
-/* two of each kind, best first, never two that are nearly the same mask */
-function sgPick(cands,n=4){const same=(a,b)=>{let i=0,u=0;const A=a.mask,B=b.mask;for(let x=0;x<A.length;x+=7){const p=A[x]>=128,q=B[x]>=128;if(p||q)u++;if(p&&q)i++;}return u?i/u:1;};
-  const pick=[],tryAdd=c=>{if(c&&pick.length<n&&!pick.includes(c)&&pick.every(p=>same(p,c)<.92))pick.push(c);};
-  const pop=cands.filter(c=>c.kind==='pop').sort((a,b)=>b.score-a.score),whole=cands.filter(c=>c.kind==='whole'&&c.score>0).sort((a,b)=>b.score-a.score);
-  const best=pop[0];if(best)tryAdd(best);
-  for(let i=0;i<2;i++){tryAdd(whole[i]);}
-  for(const c of pop)tryAdd(c);for(const c of whole)tryAdd(c);
-  return pick;}

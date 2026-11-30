@@ -47,7 +47,7 @@ const SL={
  hideD:{label:'Overlap the ring',min:0,max:100,step:1,unit:'%',k:.01,def:0,fx:'hide',tip:'0% tucks the pop-out fully behind the ring. Higher lets it cover part of the ring.'},
  lInt:{label:'Strength',min:0,max:150,step:1,unit:'%',k:.01,def:100,fx:'ring',tip:'How strong the light and shade are. 0% is flat.'}
 };
-const SLI={},syncers=[];let bgVer=-1;
+let bgVer=-1;
 function fx(kind){if(kind==='wand'){wandRetune();return;}
   if(kind==='auto'){autoRetune();return;}
   if(kind==='edge'||kind==='shift'||kind==='gap'){edgeRetune(kind);return;}
@@ -58,19 +58,21 @@ function fx(kind){if(kind==='wand'){wandRetune();return;}
   if(kind==='view'||kind==='fit')st.fitDirty=true;
   if(kind==='soft'){st.softDirty=st.popDirty=st.fitDirty=true;}
   if(kind==='ring')thumbsSoon();draw();}
+/* sliders that are being held; one shared pair of window listeners lets go of all of them (instead of two listeners per slider) */
+const heldSliders=new Set();
+for(const ev of['pointerup','pointercancel'])addEventListener(ev,()=>{[...heldSliders].forEach(f=>f());},true);
 function mkSlider(key,host){const s=SL[key],dec=s.step<1?1:0,fmt=v=>(+v).toFixed(dec);
   host.classList.add('row','srow');host.title=s.tip+'  (double-click the name to reset)';
   host.innerHTML='<label for="r_'+key+'">'+s.label+'</label><input id="r_'+key+'" type="range" min="'+s.min+'" max="'+s.max+'" step="'+s.step+'"><span class="nv"><input type="number" inputmode="decimal" aria-label="'+s.label+' value" min="'+s.min+'" max="'+s.max+'" step="'+s.step+'"><em>'+s.unit+'</em></span>';
   const label=host.querySelector('label'),range=host.querySelector('input[type=range]'),num=host.querySelector('input[type=number]');
   /* while the thumb is held, recalculations (which refresh every control) must never write to it: the pointer is the only authority */
-  let held=false,lastInput=0;
+  let held=false,lastInput=0;const release=()=>{held=false;heldSliders.delete(release);};
   const sync=()=>{if(held)return;const v=st[key]/s.k;range.value=v;num.value=fmt(Math.round(v/s.step)*s.step);};
-  range.addEventListener('pointerdown',()=>{held=true;});
-  for(const ev of['pointerup','pointercancel'])addEventListener(ev,()=>{held=false;},true);
-  range.addEventListener('blur',()=>{held=false;});
+  range.addEventListener('pointerdown',()=>{held=true;heldSliders.add(release);});
+  range.addEventListener('blur',release);
   const set=(v,fromNum)=>{lastInput=performance.now();st[key]=+(v*s.k).toFixed(6);if(fromNum)range.value=v;else num.value=fmt(v);fx(s.fx);};
   /* on release the state is read back from the thumb, so what is applied is exactly where the thumb sits */
-  const settle=()=>{held=false;const v=+range.value;if(!isNaN(v)){st[key]=+(v*s.k).toFixed(6);num.value=fmt(Math.round(v/s.step)*s.step);}};
+  const settle=()=>{release();const v=+range.value;if(!isNaN(v)){st[key]=+(v*s.k).toFixed(6);num.value=fmt(Math.round(v/s.step)*s.step);}};
   const done=()=>{settle();finish();};
   const finish=()=>s.fx==='wand'?wandDone():s.fx==='auto'?autoCommit():(s.fx==='edge'||s.fx==='shift'||s.fx==='gap')?edgeCommit():commit();
   range.addEventListener('input',()=>set(+range.value));range.addEventListener('change',done);
@@ -118,9 +120,9 @@ function updBadge(){const b=$('#badge'),m=curMode(),T={move:'Move',select:'Selec
   b.className='badge'+(st.tool==='move'||st.space?'':' '+m);b.lastChild.textContent=st.space?'Pan (Space held)':st.tool==='move'?T:T+' · '+(m==='sub'?'Remove':'Add');}
 
 /* ---------- selection actions: toolbar buttons + "More" menu ---------- */
-function clearSel(){if(!st.src||!st.selCount)return;lab('Selection cleared');st.mask=new Uint8Array(st.mask.length);maskChanged();draw();commit();toast('Selection cleared. Undo brings it back.');}
-function invertSel(){if(!st.src)return;lab('Selection inverted');const m=new Uint8Array(st.mask.length),d=st.sdata;for(let i=0;i<m.length;i++)m[i]=d[i*4+3]>8?255-st.mask[i]:0;st.mask=m;maskChanged();draw();commit();}
-function morphSel(grow){if(!st.src||!st.selCount)return;const n=st.nudge;lab((grow?'Grew':'Shrank')+' the edge by '+n+' px');morph(grow,n);draw();commit();}
+function clearSel(){if(!st.src||!st.selCount)return;stepLabel('Selection cleared');st.mask=new Uint8Array(st.mask.length);maskChanged();draw();commit();toast('Selection cleared. Undo brings it back.');}
+function invertSel(){if(!st.src)return;stepLabel('Selection inverted');const m=new Uint8Array(st.mask.length),d=st.sdata;for(let i=0;i<m.length;i++)m[i]=d[i*4+3]>8?255-st.mask[i]:0;st.mask=m;maskChanged();draw();commit();}
+function morphSel(grow){if(!st.src||!st.selCount)return;const n=st.nudge;stepLabel((grow?'Grew':'Shrank')+' the edge by '+n+' px');morph(grow,n);draw();commit();}
 $('#bAuto').onclick=()=>{if(tab!=='popout')setTab('popout');runSuggest();};$('#bClear').onclick=clearSel;
 const menu=$('#moreMenu'),bMore=$('#bMore');
 function closeMenu(){menu.hidden=true;bMore.setAttribute('aria-expanded','false');}
@@ -147,7 +149,7 @@ syncers.push(()=>$('#bPrev').setAttribute('aria-pressed',String(st.prev)));
 syncers.push(updBadge);
 syncers.push(()=>$('#bIso').setAttribute('aria-pressed',String(st.iso)));
 /* ---------- edge tools ---------- */
-const fixNow=()=>{if(!st.selCount)return toast('Choose the pop-out first, then fix its edges.');lab('Fix edges automatically');busy(1,'Fixing edges…');setTimeout(()=>{try{fixEdges(false);}finally{busy(-1);}},20);};
+const fixNow=()=>{if(!st.selCount)return toast('Choose the pop-out first, then fix its edges.');stepLabel('Fix edges automatically');busy(1,'Fixing edges…');setTimeout(()=>{try{fixEdges(false);}finally{busy(-1);}},20);};
 $('#bFixEdges').onclick=fixNow;
 $('#bClean').onclick=()=>{if(!st.selCount)return toast('Nothing is selected yet.');const c=cleanMask(st.mask,bounds(),speckArea(),true);
   if(!c.specks&&!c.filled)return toast('No specks or holes this small.');
@@ -199,7 +201,7 @@ $('#bFitScale').onclick=()=>{if(!popBounds())return;fitMode();const b=popBounds(
   const s=Math.min(1,L/Math.max(-b.x0,b.x1,-b.y0,b.y1));if(s>=.9995){fitDone('Already fits.');return;}
   const z=clamp(st.zoom*s,.1,8),r=z/st.zoom;st.zoom=z;st.ix*=r;st.iy*=r;SLI.zoom.sync();fitDone('Scaled to '+Math.round(st.zoom*100)+'% so it fits.');};
 function push(dir){if(!popBounds())return;fitMode();const o=overflow(st.pad);
-  const need={L:o.r,R:o.l,U:o.b,D:o.t}[dir],ax=dir==='L'||dir==='R'?'ix':'iy',sg=dir==='L'||dir==='U'?-1:1;
+  const need={L:o.r,R:o.l,U:o.b,D:o.t}[dir],ax=dir==='L'||dir==='R'?'ix':'iy',sign=dir==='L'||dir==='U'?-1:1;
   if(need<=.002){fitDone('Nothing to push that way: that side already fits.');return;}
-  st[ax]+=sg*need;fitDone(Math.max(overflow(st.pad).l,overflow(st.pad).r,overflow(st.pad).t,overflow(st.pad).b)>.002?'Pushed as far as it goes; the other sides still stick out. Try Scale down to fit.':'Pushed to fit.');}
+  st[ax]+=sign*need;fitDone(Math.max(overflow(st.pad).l,overflow(st.pad).r,overflow(st.pad).t,overflow(st.pad).b)>.002?'Pushed as far as it goes; the other sides still stick out. Try Scale down to fit.':'Pushed to fit.');}
 [['bPushL','L'],['bPushR','R'],['bPushU','U'],['bPushD','D']].forEach(([i,d])=>$('#'+i).onclick=()=>push(d));

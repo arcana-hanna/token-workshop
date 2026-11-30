@@ -14,7 +14,7 @@ test('picture adjustments are non-destructive, cached and survive undo and proje
     st.bri = 40; st.sat = -100; st.popDirty = true;
     const adj = picSrc(false), changed = px(adj), again = picSrc(false) === adj;
     const untouched = px(st.src) === orig;
-    commit(); const snapOk = JSON.parse(H.a[H.i].s).includes(40);
+    commit(); const snapOk = JSON.parse(HIST.a[HIST.i].s).includes(40);
     st.bri = 0; st.sat = 0;
     const back = picSrc(false) === st.src;
     return { differs: changed !== orig, again, untouched, snapOk, back };
@@ -25,7 +25,7 @@ test('picture adjustments are non-destructive, cached and survive undo and proje
 test('Match to ring changes brightness or saturation and is undoable', async () => {
   const page = await openApp(browser);
   await settle(page);
-  const r = await page.evaluate(() => { const h = H.i; matchToRing(); const moved = st.bri !== 0 || st.sat !== 0; undo(); return { moved, undone: st.bri === 0 && st.sat === 0, h, now: H.i }; });
+  const r = await page.evaluate(() => { const h = HIST.i; matchToRing(); const moved = st.bri !== 0 || st.sat !== 0; undo(); return { moved, undone: st.bri === 0 && st.sat === 0, h, now: HIST.i }; });
   assert.ok(r.moved && r.undone, JSON.stringify(r));
   assert.deepEqual(page.errors, []);
 });

@@ -1,5 +1,4 @@
 /* ---------- Auto suggestions: a full-screen layer with large options; clicking one applies it (Undo reverts) ---------- */
-/* exported suggestBest */
 let sg=null;
 const SG_KIND={whole:'Whole figure',pop:'Head & hair only'};
 function sgClose(){const had=!!(sg||st.sgShow);sg=null;st.sgShow=null;st.sgCv=null;const b=$('#sgBar');if(b)b.hidden=true;if(had)draw();}
@@ -28,20 +27,18 @@ function sgRender(){const list=$('#sgList');list.textContent='';
     b.onclick=()=>sgApply(c);
     list.appendChild(b);});
   $('#sgBar').dataset.n=sg.pick.length;$('#sgBar').hidden=false;sg.sel=-1;sgPreview(null);const f=list.querySelector('.sg-card');if(f)f.focus({preventScroll:true});}
-function sgApply(c){if(!c)return;lab('Auto suggestion applied'+(c.label?': '+c.label:''));let m=c.mask.slice();const matte=!!c.mask.bg;
-  if(matte&&!autoFixOn())for(let i=0;i<m.length;i++)m[i]=m[i]>=128?255:0;
+function sgApply(c){if(!c)return;stepLabel('Auto suggestion applied'+(c.label?': '+c.label:''));let m=c.mask.slice();const isMatte=!!c.mask.bg;
+  if(isMatte&&!autoFixOn())for(let i=0;i<m.length;i++)m[i]=m[i]>=128?255:0;
   st.mask=m;maskChanged();let note='Pop-out applied. Refine it with Click, Paint or Trace, or Undo.';
-  if(matte&&autoFixOn()){st.bgC=c.mask.bg;st.bgAuto=true;st.defr=1;eSess=null;}
-  else if(!matte&&autoFixOn()){try{fixEdges(true);}catch(e){}}
+  if(isMatte&&autoFixOn()){st.bgC=c.mask.bg;st.bgAuto=true;st.defr=1;eSess=null;}
+  else if(!isMatte&&autoFixOn()){try{fixEdges(true);}catch(e){}}
   st.popOn=true;sgClose();syncUI();draw();commit();toast(note);}
-function runSuggest(){if(!st.src)return;busy(1,'Finding suggestions…');
-  setTimeout(()=>{let r=null;try{r=sgCandidates();}catch(e){}
-    busy(-1);
-    const pick=r?sgPick(r.cands).filter(c=>c.score>(c.kind==='pop'?-.3:0)):[];
+let sgRunning=false;
+function runSuggest(){if(!st.src||sgRunning)return;sgRunning=true;busy(1,'Finding suggestions…');const src=st.src;
+  setTimeout(async()=>{let r=null;try{r=await sgCandidates();}catch(e){}finally{busy(-1);sgRunning=false;}
+    if(st.src!==src)return;   /* another picture was opened while we worked: drop the result */
+    let pick=[];try{pick=r?await sgFour(r):[];}catch(e){}
     if(!pick.length){sgClose();toast('No clear suggestion. Open the Pop-out step and click the part that should pop out.');setTab('popout');setTool('select');return;}
     sg={I:r.I,pick,sel:-1};sgRender();},30);}
 addEventListener('keydown',e=>{if(e.key==='Escape'&&sg&&!$('#sgBar').hidden){e.preventDefault();e.stopPropagation();sgClose();}},true);
 $('#sgClose').onclick=sgClose;
-
-/* apply the top suggestion straight away (used by the tests; the app always lets the user choose) */
-function suggestBest(kind,id){const r=sgCandidates(),c=id?r.cands.find(x=>x.id===id):sgPick(r.cands).find(x=>!kind||x.kind===kind);if(!c)return false;sgApply(c);return true;}

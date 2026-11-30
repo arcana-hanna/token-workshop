@@ -12,7 +12,7 @@ function applyHide(m){if(!st.hideOn)return m;const w=st.sw,h=st.sh,k=2/Math.min(
   for(let y=0;y<h;y++){const py=(y+.5-h/2)*k;for(let x=0;x<w;x++){const i=y*w+x;if(!m[i])continue;const px=(x+.5-w/2)*k*f,X=px*co-py*si+st.ix,Y=px*si+py*co+st.iy,a=hideAlpha(X,Y);if(a<1)o[i]=Math.round(m[i]*a);}}
   return o;}
 function hideChanged(){st.softDirty=st.popDirty=st.fitDirty=true;syncHide();draw();}
-function setHideSide(name){if(name==='none')st.hideOn=false;else{st.hideOn=true;st.hideA=HIDE_SIDES[name];}lab(name==='none'?'Hide a side: off':'Hide a side: '+name);hideChanged();commit();}
+function setHideSide(name){if(name==='none')st.hideOn=false;else{st.hideOn=true;st.hideA=HIDE_SIDES[name];}stepLabel(name==='none'?'Hide a side: off':'Hide a side: '+name);hideChanged();commit();}
 function syncHide(){const b=$$('#hideSeg button');b.forEach(x=>{const v=x.dataset.v,on=v==='none'?!st.hideOn:st.hideOn&&Math.abs(((st.hideA-HIDE_SIDES[v])%360+540)%360-180)<1;x.setAttribute('aria-pressed',String(on));});
   $('#hideFine').hidden=!st.hideOn;$('#hideNote').textContent=st.hideOn&&!b.some(x=>x.getAttribute('aria-pressed')==='true')?'Custom angle. Drag the round handles on the ring.':'';}
 /* two round handles on the ring end of the hidden arc */
@@ -29,4 +29,4 @@ function hideGrab(e){if(!st.hideOn)return false;const g=geom(cv.width,effPad()),
 function hideDrag(e){const g=geom(cv.width,effPad()),q=toTok(pt(e)),a=Math.atan2(q.y-g.c,q.x-g.c)*180/Math.PI;
   const s0=st.hideA-st.hideW/2,e0=st.hideA+st.hideW/2;let s=hdrag==='s'?a:s0,en=hdrag==='e'?a:e0;
   let w=((en-s)%360+360)%360;w=clamp(w,20,300);if(hdrag==='s')s=en-w;else en=s+w;
-  st.hideW=Math.round(w);st.hideA=(((s+w/2)+540)%360)-180;if(typeof SLI!=='undefined'&&SLI.hideW)SLI.hideW.sync();hideChanged();}
+  st.hideW=Math.round(w);st.hideA=(((s+w/2)+540)%360)-180;if(SLI.hideW)SLI.hideW.sync();hideChanged();}

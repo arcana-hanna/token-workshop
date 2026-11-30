@@ -10,7 +10,7 @@ function adjustCanvas(src){const W=src.width,Hh=src.height,out=mk();out.width=W;
     const l=.299*r+.587*g+.114*b;r=l+(r-l)*sf;g=l+(g-l)*sf;b=l+(b-l)*sf;
     d[i]=r<0?0:r>255?255:r;d[i+1]=g<0?0:g>255?255:g;d[i+2]=b<0?0:b>255?255:b;}
   x.putImageData(id,0,0);return out;}
-function cached(slot,key,base,make){const c=adjCache[slot];if(c&&c.key===key&&c.base===base)return c.cv;const cv=make();adjCache[slot]={key,base,cv};return cv;}
+function cached(slot,key,base,make){const c=adjCache[slot];if(c&&c.key===key&&c.base===base)return c.cv;const outCv=make();adjCache[slot]={key,base,cv:outCv};return outCv;}
 /* the picture as drawn behind the ring */
 function picSrc(hi){const base=hi?st.full:st.src;if(adjNeutral())return base;
   return cached(hi?'picF':'picW',st.bri+','+st.con+','+st.sat,base,()=>adjustCanvas(base));}
@@ -25,11 +25,11 @@ function unmixCanvas(base){const W=base.width,Hh=base.height,out=mk();out.width=
     if(rs.length<3)return gbg;bgc[0]=median(rs);bgc[1]=median(gs);bgc[2]=median(bs);return bgc;},
     d0=Uint8ClampedArray.from(d);
   for(let y=0;y<Hh;y++){const fy=Math.max(0,Math.min(mh-1.001,(y+.5)*sy-.5)),y0=fy|0,ty=fy-y0;
-    for(let xx=0;xx<W;xx++){const fx=Math.max(0,Math.min(mw-1.001,(xx+.5)*sx-.5)),x0=fx|0,tx=fx-x0,i=y0*mw+x0,
+    for(let xx=0;xx<W;xx++){const fracX=Math.max(0,Math.min(mw-1.001,(xx+.5)*sx-.5)),x0=fracX|0,tx=fracX-x0,i=y0*mw+x0,
       a=m[i],b=m[i+1],c=m[i+mw],e=m[i+mw+1];
       if((a===0&&b===0&&c===0&&e===0)||(a===255&&b===255&&c===255&&e===255))continue;
       const al=((a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+e*tx)*ty)/255;if(al<.04||al>.985)continue;
-      const j=(y*W+xx)*4,t=clamp((al-.12)/.4,0,1),w8=k*t*t*(3-2*t),bg=local?localBg(fx,fy):gbg;
+      const j=(y*W+xx)*4,t=clamp((al-.12)/.4,0,1),w8=k*t*t*(3-2*t),bg=local?localBg(fracX,fy):gbg;
       for(let ch=0;ch<3;ch++){const C=d[j+ch],F=clamp((C-(1-al)*bg[ch])/al,0,255);d[j+ch]=C+(F-C)*w8;}}}
   x.putImageData(id,0,0);return out;}
 function popSrc(hi){let base=hi?st.full:st.src;
@@ -37,7 +37,7 @@ function popSrc(hi){let base=hi?st.full:st.src;
     if(adjNeutral())return base;return cached(hi?'unaF':'unaW',key+'|'+st.bri+','+st.con+','+st.sat,base,()=>adjustCanvas(base));}
   return picSrc(hi);}
 /* Match to ring: nudge brightness and saturation so the picture sits better against the ring */
-function lumSat(cv){const t=mk();t.width=t.height=48;const x=t.getContext('2d',{willReadFrequently:true});x.drawImage(cv,0,0,48,48);const d=x.getImageData(0,0,48,48).data;let l=0,s=0,n=0;
+function lumSat(srcCv){const t=mk();t.width=t.height=48;const x=t.getContext('2d',{willReadFrequently:true});x.drawImage(srcCv,0,0,48,48);const d=x.getImageData(0,0,48,48).data;let l=0,s=0,n=0;
   for(let i=0;i<d.length;i+=4){if(d[i+3]<200)continue;const r=d[i],g=d[i+1],b=d[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);l+=.299*r+.587*g+.114*b;s+=mx?(mx-mn)/mx:0;n++;}
   return n?{l:l/n,s:s/n}:{l:128,s:.3};}
 function matchToRing(){if(!st.src)return;const S=128,g=geom(S,effPad()),ring=lumSat(ringLayer(S,g.R,g.c)),pic=lumSat(st.src);

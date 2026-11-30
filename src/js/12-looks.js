@@ -49,10 +49,10 @@ function buildLooks(){const box=$('#looks');box.innerHTML='';
     box.appendChild(d);};
   saved.forEach((l,i)=>add(l,i));LOOKS.forEach(l=>add(l));}
 function applyLook(l){const f=lookFull(l);RING_KEYS.forEach(k=>st[k]=f[k]);syncUI();thumbsSoon();draw();commit();}
-const rnd=(a,b)=>a+Math.random()*(b-a),pick=a=>a[Math.floor(Math.random()*a.length)];
-$('#bShuffleLook').onclick=()=>{const f=pick(PAT_ORDER),P=PAT[f],m=pick(METALS),g=Math.random()<.3?pick(GRADS):null,t=Math.random()<.45?pick(TEX.slice(1))[0]:'none';
-  applyLook({formula:f,color:m[1],colorKey:g?g[0]:m[0],gradOn:!!g,g1:g?g[1]:'#ff8a1f',g2:g?g[2]:'#7a0c10',gAng:g?g[3]*Math.PI/180:Math.PI/4,accent:pick(METALS)[1],width:+rnd(.09,.16).toFixed(2),
-    count:Math.round(clamp(P.n*rnd(.75,1.3),P.min,P.max)),depth:+rnd(.35,.8).toFixed(2),tex:t,texAmt:TEX_AMT[t]||.6,eAmt:Math.round(rnd(3,9)),eLen:+rnd(.7,1.4).toFixed(2),texRot:Math.random()<.5?0:Math.PI/2,lAng:Math.random()*TAU,seed:1+Math.floor(Math.random()*9999),eCol:pick(['#5ec8ff','#c7b3ff','#ffd36b','#7dff9b'])});};
+const randomBetween=(a,b)=>a+Math.random()*(b-a),randomItem=a=>a[Math.floor(Math.random()*a.length)];
+$('#bShuffleLook').onclick=()=>{const f=randomItem(PAT_ORDER),P=PAT[f],m=randomItem(METALS),g=Math.random()<.3?randomItem(GRADS):null,t=Math.random()<.45?randomItem(TEX.slice(1))[0]:'none';
+  applyLook({formula:f,color:m[1],colorKey:g?g[0]:m[0],gradOn:!!g,g1:g?g[1]:'#ff8a1f',g2:g?g[2]:'#7a0c10',gAng:g?g[3]*Math.PI/180:Math.PI/4,accent:randomItem(METALS)[1],width:+randomBetween(.09,.16).toFixed(2),
+    count:Math.round(clamp(P.n*randomBetween(.75,1.3),P.min,P.max)),depth:+randomBetween(.35,.8).toFixed(2),tex:t,texAmt:TEX_AMT[t]||.6,eAmt:Math.round(randomBetween(3,9)),eLen:+randomBetween(.7,1.4).toFixed(2),texRot:Math.random()<.5?0:Math.PI/2,lAng:Math.random()*TAU,seed:1+Math.floor(Math.random()*9999),eCol:randomItem(['#5ec8ff','#c7b3ff','#ffd36b','#7dff9b'])});};
 $('#bTexShuffle').onclick=()=>{st.seed=1+Math.floor(Math.random()*9999);draw();thumbsSoon();commit();};
 ['#bShuffleLook','#bSaveLook'].forEach(q=>$(q).addEventListener('click',e=>e.preventDefault()));
 $('#bSaveLook').onclick=()=>{$('#saveName').value='';$('#saveDlg').showModal();setTimeout(()=>$('#saveName').focus(),30);};

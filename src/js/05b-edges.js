@@ -72,8 +72,8 @@ function cleanMask(base,B,minArea,holes){const w=st.sw,out=base.slice(),W=B.x1-B
   const G=i=>((((i/W)|0)+B.y0)*w+(i%W)+B.x0);
   const on=i=>base[G(i)]>0;
   for(let i=0;i<W*Hh;i++){if(lab[i]||!on(i))continue;const r=flood(i,on,true);if(r.n<minArea){specks++;for(const j of r.list)out[G(j)]=0;}}
-  if(holes){lab.fill(0);const off=i=>base[G(i)]<128;
-    for(let i=0;i<W*Hh;i++){if(lab[i]||!off(i))continue;const r=flood(i,off,true);if(!r.edge&&r.n<minArea){filled++;for(const j of r.list)out[G(j)]=255;}}}
+  if(holes){lab.fill(0);const isOff=i=>base[G(i)]<128;
+    for(let i=0;i<W*Hh;i++){if(lab[i]||!isOff(i))continue;const r=flood(i,isOff,true);if(!r.edge&&r.n<minArea){filled++;for(const j of r.list)out[G(j)]=255;}}}
   return{mask:out,specks,filled};}
 /* close small gaps: selected pixels that look like the background and form thin pockets (curls, hair loops) are removed.
    width is the widest gap to close, in picture pixels; wider pockets are left for the Remove brush */
@@ -116,7 +116,7 @@ function edgeLive(steps){if(!st.src)return;
   applyEdge(r);eSess.out=st.mask;return r;}
 function applyEdge(r){if(r.matte){if(st.bgAuto)st.bgC=rgbToHex(r.bg);if(eSess&&!eSess.defrOn){eSess.defrOn=true;st.defr=1;}}st.mask=r.mask;maskChanged();st.popDirty=true;syncUI();draw();}
 function edgeRetune(kind){if(eRaf)return;eRaf=requestAnimationFrame(()=>{eRaf=0;edgeLive(kind==='shift'?{shift:true}:kind==='gap'?{gap:true}:{matte:true,clean:true,shift:true});});}
-function edgeCommit(){if(!eSess)return commit();if(H.i===eSess.hi){H.a[H.i]=snap();updHist();}else{commit();eSess.hi=H.i;}}
+function edgeCommit(){if(!eSess)return commit();if(HIST.i===eSess.hi){HIST.a[HIST.i]=snap();updHist();}else{commit();eSess.hi=HIST.i;}}
 /* one tap: matte + defringe + clean-up on the whole selection  */
 function fixEdges(quiet){if(!st.src||!st.selCount){if(!quiet)toast('Choose the pop-out first, then fix its edges.');return null;}
   eSess=null;const B=bounds(),reach=Math.max(st.eReach,quiet?Math.ceil(Math.max(st.sw,st.sh)/360)+2:0);
@@ -140,6 +140,6 @@ function dabSoft(u,v,r,sub){const w=st.sw,m=st.mask,d=st.sdata,B=bounds(),hard=1
     else{const keep=st.strand?Math.round(255*a):0,t=Math.round(cur-(cur-Math.min(cur,keep))*f);m[g]=t;}}
   const R={x0,y0,x1,y1};dirtyR=dirtyR?{x0:Math.min(dirtyR.x0,x0),y0:Math.min(dirtyR.y0,y0),x1:Math.max(dirtyR.x1,x1),y1:Math.max(dirtyR.y1,y1)}:R;}
 function flushDirty(){if(!dirtyR)return;const r=dirtyR,w=st.sw;dirtyR=null;const rw=r.x1-r.x0+1,rh=r.y1-r.y0+1;if(rw<1||rh<1)return;
-  for(const cv of[st.selCv,st.softCv]){const ctx=cv.getContext('2d'),id=ctx.createImageData(rw,rh),q=id.data;
+  for(const layerCv of[st.selCv,st.softCv]){const ctx=layerCv.getContext('2d'),id=ctx.createImageData(rw,rh),q=id.data;
     for(let y=0;y<rh;y++)for(let x=0;x<rw;x++){const j=(y*rw+x)*4;q[j]=q[j+1]=q[j+2]=255;q[j+3]=st.mask[(r.y0+y)*w+r.x0+x];}
     ctx.putImageData(id,r.x0,r.y0);}}

@@ -11,7 +11,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 addEventListener('pagehide',autosaveNow);
 async function autoRestore(){
   try{const r=await idbDo('readonly',s=>s.get(AUTO_KEY));
-    if(r&&validMeta(r.meta)&&r.img instanceof Uint8Array&&r.img.length<LIMITS.file&&H.a.length<=1){
+    if(r&&validMeta(r.meta)&&r.img instanceof Uint8Array&&r.img.length<LIMITS.file&&HIST.a.length<=1){
       await restoreProject({meta:r.meta,img:r.img},'Welcome back. Your last session was restored.');
       if(typeof r.name==='string')$('#fname').value=r.name.slice(0,80);
       if([256,512,1024,2048].includes(r.size)){st.exportSize=r.size;syncUI();}}}

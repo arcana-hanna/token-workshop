@@ -54,7 +54,7 @@ function selOverlay(ctx,g,S){refreshSel();const T=off(2,S),t=T.getContext('2d'),
   ctx.save();ctx.globalAlpha=tool?1:.7;ctx.drawImage(T,0,0);ctx.restore();}
 
 /* ---------- canvas sizing + draw loop (pad eases toward its auto-fit target) ---------- */
-const cv=$('#cv'),cx=cv.getContext('2d');let queued=false;
+const cv=$('#cv'),viewCtx=cv.getContext('2d');let queued=false;
 function draw(){if(queued)return;queued=true;requestAnimationFrame(frame);}
 function frame(){queued=false;let again=false;
   if(st.src&&st.autoFit){
@@ -62,8 +62,8 @@ function frame(){queued=false;let again=false;
     const dl=st.padT-st.padCur;
     if(st.snapPad||REDUCED){st.padCur=st.padT;st.snapPad=false;}
     else if(!st.lockPad){if(Math.abs(dl)<.0006)st.padCur=st.padT;else{st.padCur+=dl*.3;again=true;}}}
-  const S=cv.width;cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,S,S);cx.setTransform(st.vz,0,0,st.vz,st.vx*S,st.vy*S);render(cx,S);cx.setTransform(1,0,0,1,0,0);
-  if(tab==='image'&&typeof fitStatus==='function')fitStatus();
+  const S=cv.width;viewCtx.setTransform(1,0,0,1,0,0);viewCtx.clearRect(0,0,S,S);viewCtx.setTransform(st.vz,0,0,st.vz,st.vx*S,st.vy*S);render(viewCtx,S);viewCtx.setTransform(1,0,0,1,0,0);
+  if(tab==='image')fitStatus();
   if(again)draw();miniSoon();stripSoon();}
 new ResizeObserver(()=>{const r=cv.getBoundingClientRect(),S=clamp(Math.round(r.width*(devicePixelRatio||1)),200,1400);if(cv.width!==S)cv.width=cv.height=S;draw();}).observe(cv);
 

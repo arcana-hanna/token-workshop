@@ -30,9 +30,9 @@ test('lasso: drag selects the enclosed area, Shift removes it, one undo step eac
     await page.mouse.up();
     if (shift) await page.keyboard.up('Shift');
   };
-  const h0 = await page.evaluate(() => H.a.length);
+  const h0 = await page.evaluate(() => HIST.a.length);
   await ring(false);
-  const s1 = await page.evaluate(() => [st.selCount, H.a.length]);
+  const s1 = await page.evaluate(() => [st.selCount, HIST.a.length]);
   assert.ok(s1[0] > 1000); assert.equal(s1[1], h0 + 1);
   await ring(true);
   assert.ok(await page.evaluate(n => st.selCount < n * 0.02, s1[0]));   // a re-drawn loop removes (almost) the same area

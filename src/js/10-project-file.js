@@ -29,8 +29,8 @@ async function embedImage(){const r=embedCrop(),key=r.x+','+r.y+','+r.w+','+r.h;
   if(st.embed&&st.embed.key===key)return{...st.embed,crop:r};
   let alpha=false;const d=st.sdata,W=st.sw;
   for(let y=r.y;y<r.y+r.h&&!alpha;y++)for(let x=r.x;x<r.x+r.w;x++)if(d[(y*W+x)*4+3]<250){alpha=true;break;}
-  const k=st.full.width/st.sw,fx=Math.round(r.x*k),fy=Math.round(r.y*k),fw=Math.max(1,Math.min(st.full.width-fx,Math.round(r.w*k))),fh=Math.max(1,Math.min(st.full.height-fy,Math.round(r.h*k)));
-  const c=mk();c.width=fw;c.height=fh;const x=c.getContext('2d');if(!alpha){x.fillStyle='#fff';x.fillRect(0,0,fw,fh);}x.drawImage(st.full,fx,fy,fw,fh,0,0,fw,fh);
+  const k=st.full.width/st.sw,cropX=Math.round(r.x*k),fy=Math.round(r.y*k),fw=Math.max(1,Math.min(st.full.width-cropX,Math.round(r.w*k))),fh=Math.max(1,Math.min(st.full.height-fy,Math.round(r.h*k)));
+  const c=mk();c.width=fw;c.height=fh;const x=c.getContext('2d');if(!alpha){x.fillStyle='#fff';x.fillRect(0,0,fw,fh);}x.drawImage(st.full,cropX,fy,fw,fh,0,0,fw,fh);
   let blob=await new Promise(res=>c.toBlob(res,'image/webp',.92));
   if(!blob||blob.type!=='image/webp')blob=await new Promise(res=>c.toBlob(res,alpha?'image/png':'image/jpeg',.92));
   st.embed={key,type:blob.type,bytes:new Uint8Array(await blob.arrayBuffer())};return{...st.embed,crop:r};}
